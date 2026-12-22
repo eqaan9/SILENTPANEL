@@ -5,3 +5,7 @@ dist/
 *.log
 packages/database/prisma/*.db
 agent/bin/
+agent/silentagent
+*.tsbuildinfo
+*.env.bak
+secrets/

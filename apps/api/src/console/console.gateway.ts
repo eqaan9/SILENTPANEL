@@ -4,7 +4,15 @@ import { JwtService } from '@nestjs/jwt';
 import { prisma } from '../prisma';
 import { AgentClientService } from '../agent/agent-client.service';
 
-@WebSocketGateway({ namespace: '/console', cors: { origin: process.env.WEB_ORIGIN ?? 'http://localhost:3000' } })
+@WebSocketGateway({
+  namespace: '/console',
+  cors: {
+    origin: (origin: string, cb: (err: Error | null, ok?: boolean) => void) => {
+      const allowed = [process.env.WEB_ORIGIN, 'http://localhost:3000', 'http://localhost:3001'].filter(Boolean) as string[];
+      cb(null, !origin || allowed.includes(origin));
+    },
+  },
+})
 export class ConsoleGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server!: Server;

@@ -24,7 +24,9 @@ export default function NodesPage() {
       body: JSON.stringify({ expiresInMinutes: 60 }),
     });
     setEnrollToken(res.token);
-    setEnrollCmd(`PANEL_URL=${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1'} ENROLLMENT_TOKEN=${res.token} PUBLIC_ADDRESS=<this-node-ip> bash installer/node.sh`);
+    const base = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1';
+    const panelUrl = base.startsWith('http') ? base : `${window.location.origin}${base}`;
+    setEnrollCmd(`PANEL_URL=${panelUrl} ENROLLMENT_TOKEN=${res.token} PUBLIC_ADDRESS=<this-node-ip> bash installer/node.sh`);
   }
 
   return (

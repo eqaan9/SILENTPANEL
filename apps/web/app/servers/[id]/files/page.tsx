@@ -82,9 +82,17 @@ export default function FilesPage() {
     load(path);
   };
 
-  const download = (p: string) => {
+  const download = async (p: string) => {
     const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1';
-    window.open(`${apiBase}/servers/${id}/files/download?path=${encodeURIComponent(p)}`, '_blank');
+    const res = await fetch(`${apiBase}/servers/${id}/files/download?path=${encodeURIComponent(p)}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { setErr(`Download failed: ${res.status}`); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = p.split('/').pop() || 'file';
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   if (editing) {

@@ -1,0 +1,15 @@
+[Unit]
+Description=SILENTPANEL API
+After=network.target postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=silentpanel
+WorkingDirectory=/opt/silentpanel/apps/api
+EnvironmentFile=/opt/silentpanel/.env
+ExecStart=/usr/bin/node dist/main.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

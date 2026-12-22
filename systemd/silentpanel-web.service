@@ -1,0 +1,15 @@
+[Unit]
+Description=SILENTPANEL Web
+After=network.target silentpanel-api.service
+
+[Service]
+Type=simple
+User=silentpanel
+WorkingDirectory=/opt/silentpanel/apps/web
+EnvironmentFile=/opt/silentpanel/.env
+ExecStart=/usr/bin/npm run start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
