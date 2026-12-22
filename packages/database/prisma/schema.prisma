@@ -1,0 +1,443 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Users & Auth ----------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  username     String   @unique
+  passwordHash String
+  twoFactorSecret String?
+  twoFactorEnabled Boolean @default(false)
+  backupCodes  String[]
+  roleId       String
+  role         Role     @relation(fields: [roleId], references: [id])
+  suspended    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  servers      Server[]
+  sessions     Session[]
+  apiKeys      ApiKey[]
+  auditLogs    AuditLog[]
+  themes       UserTheme[]
+
+  @@index([email])
+  @@index([username])
+}
+
+model Role {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  description String?
+  permissions Permission[]
+  users       User[]
+  createdAt   DateTime     @default(now())
+}
+
+model Permission {
+  id     String @id @default(cuid())
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  action String
+  resource String
+
+  @@unique([roleId, action, resource])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash String
+  device       String?
+  ipAddress    String?
+  lastActivity DateTime @default(now())
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+}
+
+model ApiKey {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  keyHash   String
+  prefix    String
+  scopes    String[]
+  lastUsed  DateTime?
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ---------- Nodes ----------
+
+model Node {
+  id            String   @id @default(cuid())
+  name          String
+  location      String?
+  publicAddress String
+  privateAddress String?
+  agentVersion  String?
+  status        NodeStatus @default(offline)
+  maintenance   Boolean  @default(false)
+  lastHeartbeat DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  allocations   Allocation[]
+  servers       Server[]
+  nodeMetrics   NodeMetric[]
+  agentSecret   String?
+
+  @@index([status])
+}
+
+enum NodeStatus {
+  online
+  offline
+  maintenance
+  error
+}
+
+model NodeMetric {
+  id        String   @id @default(cuid())
+  nodeId    String
+  node      Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  cpuPercent Float
+  ramUsedMb  Int
+  ramTotalMb Int
+  diskUsedGb Float
+  diskTotalGb Float
+  networkRx  BigInt
+  networkTx  BigInt
+  recordedAt DateTime @default(now())
+
+  @@index([nodeId, recordedAt])
+}
+
+model Allocation {
+  id        String   @id @default(cuid())
+  nodeId    String
+  node      Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  ip        String
+  port      Int
+  assigned  Boolean  @default(false)
+  serverId  String?
+  server    Server?  @relation(fields: [serverId], references: [id])
+  createdAt DateTime @default(now())
+
+  @@unique([nodeId, ip, port])
+}
+
+// ---------- Servers ----------
+
+model Server {
+  id          String      @id @default(cuid())
+  name        String
+  ownerId     String
+  owner       User        @relation(fields: [ownerId], references: [id])
+  nodeId      String
+  node        Node        @relation(fields: [nodeId], references: [id])
+  software    String
+  version     String
+  javaVersion String
+  state       ServerState @default(offline)
+  memoryMb    Int
+  cpuLimit    Float
+  diskMb      Int
+  containerId String?
+  startupCmd  String?
+  suspended   Boolean     @default(false)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  allocations Allocation[]
+  backups     Backup[]
+  schedules   Schedule[]
+  files       ServerFile[]
+  installedPlugins InstalledPlugin[]
+  installedMods    InstalledMod[]
+
+  @@index([ownerId])
+  @@index([nodeId])
+  @@index([state])
+}
+
+enum ServerState {
+  installing
+  starting
+  running
+  stopping
+  offline
+  crashed
+  transferring
+  error
+}
+
+model ServerFile {
+  id        String   @id @default(cuid())
+  serverId  String
+  server    Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  path      String
+  size      BigInt
+  isDir     Boolean
+  modifiedAt DateTime
+  createdAt DateTime @default(now())
+
+  @@unique([serverId, path])
+  @@index([serverId])
+}
+
+// ---------- Backups ----------
+
+model Backup {
+  id        String       @id @default(cuid())
+  serverId  String
+  server    Server       @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  name      String
+  size      BigInt
+  storage   BackupStorage @default(local)
+  location  String
+  checksum  String?
+  status    BackupStatus @default(pending)
+  createdAt DateTime     @default(now())
+  completedAt DateTime?
+
+  @@index([serverId])
+}
+
+enum BackupStorage {
+  local
+  s3
+  remote
+}
+
+enum BackupStatus {
+  pending
+  running
+  completed
+  failed
+}
+
+// ---------- Schedules ----------
+
+model Schedule {
+  id        String        @id @default(cuid())
+  serverId  String
+  server    Server        @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  name      String
+  cron      String
+  timezone  String        @default("UTC")
+  action    ScheduleAction
+  payload   Json?
+  enabled   Boolean       @default(true)
+  lastRun   DateTime?
+  nextRun   DateTime?
+  createdAt DateTime      @default(now())
+
+  executions ScheduleExecution[]
+
+  @@index([serverId])
+}
+
+enum ScheduleAction {
+  start
+  stop
+  restart
+  backup
+  command
+  update_check
+}
+
+model ScheduleExecution {
+  id         String   @id @default(cuid())
+  scheduleId String
+  schedule   Schedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  status     String
+  output     String?
+  startedAt  DateTime @default(now())
+  finishedAt DateTime?
+
+  @@index([scheduleId])
+}
+
+// ---------- Marketplace ----------
+
+model InstalledPlugin {
+  id          String   @id @default(cuid())
+  serverId    String
+  server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  provider    String
+  projectId   String
+  versionId   String
+  name        String
+  installedAt DateTime @default(now())
+
+  @@index([serverId])
+}
+
+model InstalledMod {
+  id          String   @id @default(cuid())
+  serverId    String
+  server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  provider    String
+  projectId   String
+  versionId   String
+  name        String
+  installedAt DateTime @default(now())
+
+  @@index([serverId])
+}
+
+// ---------- Networking ----------
+
+model Tunnel {
+  id          String       @id @default(cuid())
+  serverId    String
+  provider    String
+  externalId  String?
+  hostname    String
+  port        Int
+  localPort   Int
+  status      TunnelStatus @default(pending)
+  createdAt   DateTime     @default(now())
+
+  @@index([serverId])
+}
+
+enum TunnelStatus {
+  pending
+  active
+  error
+  deleted
+}
+
+model Domain {
+  id          String       @id @default(cuid())
+  userId      String
+  hostname    String       @unique
+  verified    Boolean      @default(false)
+  type        DomainType   @default(game)
+  createdAt   DateTime     @default(now())
+
+  dnsRecords  DnsRecord[]
+
+  @@index([userId])
+}
+
+enum DomainType {
+  panel
+  game
+  node
+}
+
+model DnsRecord {
+  id        String   @id @default(cuid())
+  domainId  String
+  domain    Domain   @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  type      String
+  name      String
+  value     String
+  ttl       Int      @default(300)
+  createdAt DateTime @default(now())
+
+  @@index([domainId])
+}
+
+// ---------- Integrations ----------
+
+model Integration {
+  id           String   @id @default(cuid())
+  userId       String
+  provider     String
+  encryptedData String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, provider])
+}
+
+// ---------- Themes ----------
+
+model Theme {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  author      String?
+  version     String
+  manifest    Json
+  previewUrl  String?
+  featured    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  userThemes  UserTheme[]
+}
+
+model UserTheme {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  themeId   String
+  theme     Theme    @relation(fields: [themeId], references: [id], onDelete: Cascade)
+  active    Boolean  @default(false)
+  customCss String?
+  settings  Json?
+  createdAt DateTime @default(now())
+
+  @@unique([userId, themeId])
+}
+
+// ---------- Enrollment ----------
+
+model EnrollmentToken {
+  id           String   @id @default(cuid())
+  tokenHash    String
+  createdBy    String
+  expiresAt    DateTime
+  usedAt       DateTime?
+  usedByNodeId String?
+  createdAt    DateTime @default(now())
+
+  @@index([createdBy])
+}
+
+// ---------- Audit ----------
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  resource  String
+  resourceId String?
+  metadata  Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+// ---------- Webhooks ----------
+
+model Webhook {
+  id        String   @id @default(cuid())
+  userId    String
+  url       String
+  secret    String
+  events    String[]
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
