@@ -1,108 +1,305 @@
 #!/usr/bin/env bash
-# Shared installer helpers for SILENTPANEL.
+# Shared helpers for the SILENTPANEL installer.
+# This file only defines functions and constants. Entry scripts set strict mode.
 
-# Colors
 if [ -t 1 ]; then
-  C_RESET="\033[0m"; C_BOLD="\033[1m"; C_RED="\033[31m"; C_GREEN="\033[32m"
-  C_YELLOW="\033[33m"; C_BLUE="\033[34m"; C_CYAN="\033[36m"; C_MAGENTA="\033[35m"
+  C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_RED=$'\033[31m'; C_GREEN=$'\033[32m'
+  C_YELLOW=$'\033[33m'; C_BLUE=$'\033[34m'; C_CYAN=$'\033[36m'; C_MAGENTA=$'\033[35m'
 else
   C_RESET=""; C_BOLD=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_BLUE=""; C_CYAN=""; C_MAGENTA=""
 fi
 
-log()   { printf "${C_BLUE}[*]${C_RESET} %s\n" "$*"; }
-info()  { printf "${C_CYAN}[i]${C_RESET} %s\n" "$*"; }
-ok()    { printf "${C_GREEN}[✓]${C_RESET} %s\n" "$*"; }
-warn()  { printf "${C_YELLOW}[!]${C_RESET} %s\n" "$*"; }
-err()   { printf "${C_RED}[✗]${C_RESET} %s\n" "$*" >&2; }
+LOG_FILE="${SILENTPANEL_INSTALLER_LOG:-/var/log/silentpanel-installer.log}"
+
+_log() {
+  local level="$1"; shift
+  [ -n "${LOG_FILE:-}" ] || return 0
+  local dir can_write=0
+  dir="$(dirname "$LOG_FILE")"
+  if [ -w "$LOG_FILE" ]; then
+    can_write=1
+  elif [ ! -e "$LOG_FILE" ] && mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ]; then
+    can_write=1
+  fi
+  if [ "$can_write" -eq 1 ]; then
+    printf '[%s] %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$level" "$*" >>"$LOG_FILE" 2>/dev/null || true
+  fi
+  return 0
+}
+
+log()   { printf "${C_BLUE}[*]${C_RESET} %s\n" "$*"; _log INFO "$*"; }
+info()  { printf "${C_CYAN}[i]${C_RESET} %s\n" "$*"; _log INFO "$*"; }
+ok()    { printf "${C_GREEN}[OK]${C_RESET} %s\n" "$*"; _log OK "$*"; }
+warn()  { printf "${C_YELLOW}[!]${C_RESET} %s\n" "$*" >&2; _log WARN "$*"; }
+err()   { printf "${C_RED}[X]${C_RESET} %s\n" "$*" >&2; _log ERROR "$*"; }
 die()   { err "$*"; exit 1; }
+
+section() {
+  printf "\n${C_BOLD}${C_CYAN}== %s ==${C_RESET}\n" "$*"
+  _log INFO "== $* =="
+}
 
 banner() {
   printf "\n${C_MAGENTA}${C_BOLD}"
   cat <<'BANNER'
-╔══════════════════════════════════════════════════╗
-║              SILENTPANEL INSTALLER               ║
-║            Minecraft Hosting Platform            ║
-╚══════════════════════════════════════════════════╝
++--------------------------------------------------+
+|              SILENTPANEL INSTALLER               |
+|            Minecraft Hosting Platform            |
++--------------------------------------------------+
 BANNER
   printf "${C_RESET}\n"
 }
 
 require_root() {
-  if [ "$(id -u)" -ne 0 ]; then die "Run as root: sudo bash $0"; fi
-}
-
-detect_os() {
-  if [ -f /etc/os-release ]; then
-    . /etc/os-release
-    OS_ID="${ID:-unknown}"
-    OS_VER="${VERSION_ID:-unknown}"
-    OS_CODENAME="${VERSION_CODENAME:-}"
-  else
-    die "Cannot detect OS: /etc/os-release missing"
+  if [ "$(id -u)" -ne 0 ]; then
+    die "This command must run as root. Use: sudo bash $0"
   fi
-  ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)"
-  case "$ARCH" in
-    amd64|x86_64) ARCH=amd64 ;;
-    arm64|aarch64) ARCH=arm64 ;;
-  esac
 }
 
-ensure_apt() {
-  detect_os
-  case "$OS_ID" in
-    ubuntu|debian) ;;
-    *) die "Unsupported OS: $OS_ID. Ubuntu/Debian required." ;;
-  esac
+# Reconnect stdin to the terminal when the script is piped (curl | bash).
+ensure_tty() {
+  if [ ! -t 0 ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
+    exec </dev/tty
+  fi
 }
+
+is_interactive() { [ -t 0 ]; }
+
+can_prompt() { [ -t 0 ]; }
+
+require_tty() {
+  if ! can_prompt; then
+    err "This operation needs an interactive terminal."
+    err "Run it from a terminal, or provide the documented environment variables."
+    return 1
+  fi
+}
+
+# ask <prompt> [default]
+ask() {
+  local prompt="$1" default="${2:-}" answer=""
+  if [ -n "$default" ]; then
+    printf "%s [%s]: " "$prompt" "$default" >&2
+  else
+    printf "%s: " "$prompt" >&2
+  fi
+  if ! IFS= read -r answer; then answer=""; fi
+  if [ -z "$answer" ]; then answer="$default"; fi
+  printf '%s' "$answer"
+}
+
+ask_required() {
+  local prompt="$1" default="${2:-}" answer=""
+  while true; do
+    answer="$(ask "$prompt" "$default")"
+    if [ -n "$answer" ]; then printf '%s' "$answer"; return 0; fi
+    warn "A value is required."
+    can_prompt || return 1
+  done
+}
+
+# ask_yes_no <prompt> [default: n|y]
+ask_yes_no() {
+  local prompt="$1" default="${2:-n}" answer="" suffix="[y/N]"
+  [ "$default" = "y" ] && suffix="[Y/n]"
+  printf "%s %s: " "$prompt" "$suffix" >&2
+  if ! IFS= read -r answer; then answer=""; fi
+  if [ -z "$answer" ]; then answer="$default"; fi
+  case "$answer" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+ask_secret() {
+  local prompt="$1" answer=""
+  printf "%s: " "$prompt" >&2
+  IFS= read -rs answer || answer=""
+  printf '\n' >&2
+  printf '%s' "$answer"
+}
+
+confirm() {
+  local prompt="${1:-Continue?}"
+  ask_yes_no "$prompt" "n"
+}
+
+validate_domain() {
+  local d="$1"
+  [[ "$d" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$ ]]
+}
+
+validate_email() {
+  local e="$1"
+  [[ "$e" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]
+}
+
+validate_username() {
+  local u="$1"
+  [[ "$u" =~ ^[A-Za-z0-9_.-]{3,32}$ ]]
+}
+
+validate_password() {
+  local p="$1"
+  [ "${#p}" -ge 8 ] || return 1
+  [[ "$p" =~ [A-Za-z] ]] || return 1
+  [[ "$p" =~ [0-9] ]] || return 1
+  case "$p" in
+    password|password123|12345678|qwerty123|admin123) return 1 ;;
+  esac
+  return 0
+}
+
+validate_port() {
+  local p="$1"
+  [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -ge 1 ] && [ "$p" -le 65535 ]
+}
+
+validate_url() {
+  local u="$1"
+  [[ "$u" =~ ^https?://[^[:space:]]+$ ]]
+}
+
+random_hex() {
+  local bytes="${1:-32}"
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex "$bytes"
+  else
+    head -c "$bytes" /dev/urandom | od -An -tx1 | tr -d ' \n'
+  fi
+}
+
+gen_secret() { random_hex 32; }
+
+gen_db_pass() {
+  # URL-safe password (letters and digits only). Avoid pipelines that can SIGPIPE.
+  local raw=""
+  if command_exists openssl; then
+    raw="$(openssl rand -hex 24)"
+  else
+    raw="$(head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  fi
+  printf '%s' "${raw:0:24}"
+}
+
+gen_enc_key() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -base64 32 | tr -d '\n'
+  else
+    head -c 32 /dev/urandom | base64 | tr -d '\n'
+  fi
+}
+
+# env_get <key> <file>
+env_get() {
+  local key="$1" file="$2"
+  [ -f "$file" ] || return 0
+  awk -F= -v k="$key" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$file"
+}
+
+# env_set <key> <value> <file>
+env_set() {
+  local key="$1" val="$2" file="$3" tmp
+  mkdir -p "$(dirname "$file")"
+  [ -f "$file" ] || : >"$file"
+  tmp="$(mktemp)"
+  awk -v k="$key" -v v="$val" '
+    BEGIN { found = 0 }
+    $0 ~ "^" k "=" { print k "=" v; found = 1; next }
+    { print }
+    END { if (!found) print k "=" v }
+  ' "$file" >"$tmp"
+  cat "$tmp" >"$file"
+  rm -f "$tmp"
+}
+
+# load_env_file <file>: exports KEY=VALUE lines without shell evaluation.
+load_env_file() {
+  local file="$1" line key val
+  [ -f "$file" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in ''|'#'*) continue ;; esac
+    key="${line%%=*}"
+    val="${line#*=}"
+    [ "$key" = "$line" ] && continue
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    export "$key=$val"
+  done <"$file"
+}
+
+detect_os_codename() {
+  if [ -f /etc/os-release ]; then
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    printf '%s' "${VERSION_CODENAME:-}"
+  fi
+}
+
+public_ip() {
+  local ip=""
+  ip="$(curl -fsS --max-time 6 https://api.ipify.org 2>/dev/null || true)"
+  if [ -z "$ip" ]; then
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  fi
+  printf '%s' "$ip"
+}
+
+service_active() { systemctl is-active --quiet "$1" 2>/dev/null; }
+
+command_exists() { command -v "$1" >/dev/null 2>&1; }
+
+package_installed() { dpkg -s "$1" >/dev/null 2>&1; }
+
+port_listening() {
+  local port="$1"
+  if command_exists ss; then
+    ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]${port}$"
+  else
+    return 1
+  fi
+}
+
+total_ram_mb() { free -m | awk '/^Mem:/{print $2}'; }
+total_swap_mb() { free -m | awk '/^Swap:/{print $2}'; }
+cpu_cores() { nproc 2>/dev/null || echo 1; }
+disk_avail_gb() { df -BG / | awk 'NR==2{gsub("G","",$4); print $4}'; }
 
 apt_install() {
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq "$@" >/dev/null 2>&1 || apt-get install -y "$@"
-}
-
-gen_secret() { openssl rand -hex 32; }
-gen_db_pass() { openssl rand -base64 24 | tr -d '/+=' | head -c 24; }
-gen_enc_key() { openssl rand -base64 32 | tr -d '\n'; }
-
-APP_DIR="${APP_DIR:-/opt/silentpanel}"
-SERVICE_USER="${SERVICE_USER:-silentpanel}"
-
-create_service_user() {
-  if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
-    useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$SERVICE_USER" 2>/dev/null || true
+  if ! apt-get update -qq; then
+    die "apt-get update failed. Check your network and package sources."
   fi
-}
-
-check_disk() {
-  local avail
-  avail=$(df -BG / | awk 'NR==2{gsub("G","",$4);print $4}')
-  if [ "${avail:-0}" -lt 5 ]; then warn "Low disk space: ${avail}GB available (recommend >=5GB)"; fi
-}
-
-check_ram() {
-  local mem
-  mem=$(free -m | awk '/^Mem:/{print $2}')
-  if [ "${mem:-0}" -lt 1024 ]; then warn "Low RAM: ${mem}MB (recommend >=2GB)"; fi
-}
-
-set_env() {
-  # set_env KEY VALUE FILE
-  local key="$1" val="$2" file="$3"
-  if grep -q "^${key}=" "$file" 2>/dev/null; then
-    # use | delimiter to be safe with slashes
-    sed -i "s|^${key}=.*|${key}=${val}|" "$file"
-  else
-    printf '%s=%s\n' "$key" "$val" >> "$file"
+  if ! apt-get install -y --no-install-recommends "$@"; then
+    die "Package installation failed: $*"
   fi
 }
 
 health_check() {
-  local url="$1" tries="${2:-30}"
+  local url="$1" tries="${2:-30}" i
   for i in $(seq 1 "$tries"); do
-    if curl -fsS "$url" >/dev/null 2>&1; then return 0; fi
+    if curl -fsS --max-time 5 "$url" >/dev/null 2>&1; then return 0; fi
     sleep 1
   done
   return 1
 }
-path_safe() { :; }
+
+# Build memory options for low-memory VPS nodes.
+build_node_options() {
+  local ram
+  ram="$(total_ram_mb)"
+  if [ "${ram:-0}" -lt 2048 ]; then
+    printf '%s' "--max-old-space-size=1280"
+  elif [ "${ram:-0}" -lt 3072 ]; then
+    printf '%s' "--max-old-space-size=2048"
+  else
+    printf '%s' "--max-old-space-size=4096"
+  fi
+}
+
+log_cmd() {
+  _log INFO "RUN: $*"
+  "$@"
+}
+
+# Run git against an application directory owned by the service user.
+git_repo() {
+  local dir="$1"; shift
+  git -c safe.directory="$dir" -C "$dir" "$@"
+}

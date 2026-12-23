@@ -9,9 +9,11 @@
   "description": "SILENTPANEL - Minecraft hosting platform",
   "scripts": {
     "dev": "npm run dev --workspaces --if-present",
-    "build": "npm run build --workspaces --if-present",
+    "generate": "npm run generate --workspace=@silentpanel/database",
+    "build": "npm run generate --workspace=@silentpanel/database && npm run build --workspace=@silentpanel/shared && npm run build --workspace=@silentpanel/api && npm run build --workspace=@silentpanel/web",
     "lint": "npm run lint --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present"
+    "test": "npm run test --workspaces --if-present",
+    "bootstrap:admin": "node scripts/bootstrap-admin.js"
   },
   "engines": {
     "node": ">=20"

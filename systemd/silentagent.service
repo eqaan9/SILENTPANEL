@@ -5,10 +5,17 @@ Requires=docker.service
 
 [Service]
 Type=simple
+User=silentpanel
+Group=silentpanel
 EnvironmentFile=/etc/silentpanel/agent.env
+Environment=SILENTPANEL_CREDS=/var/lib/silentpanel-agent/agent.json
 ExecStart=/usr/local/bin/silentagent
 Restart=always
 RestartSec=5
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

@@ -1,96 +1,171 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # shellcheck source=lib/common.sh
 source "$DIR/lib/common.sh"
+# shellcheck source=lib/detect-os.sh
+source "$DIR/lib/detect-os.sh"
+# shellcheck source=lib/detect-dependencies.sh
+source "$DIR/lib/detect-dependencies.sh"
+# shellcheck source=lib/install-dependencies.sh
+source "$DIR/lib/install-dependencies.sh"
+# shellcheck source=lib/database.sh
+source "$DIR/lib/database.sh"
+# shellcheck source=lib/redis.sh
+source "$DIR/lib/redis.sh"
+# shellcheck source=lib/services.sh
+source "$DIR/lib/services.sh"
+# shellcheck source=lib/networking.sh
+source "$DIR/lib/networking.sh"
+# shellcheck source=lib/admin.sh
+source "$DIR/lib/admin.sh"
+# shellcheck source=lib/cloudflare.sh
+source "$DIR/lib/cloudflare.sh"
+# shellcheck source=lib/panel.sh
+source "$DIR/lib/panel.sh"
+# shellcheck source=lib/node.sh
+source "$DIR/lib/node.sh"
+# shellcheck source=lib/update.sh
+source "$DIR/lib/update.sh"
+# shellcheck source=lib/repair.sh
+source "$DIR/lib/repair.sh"
+# shellcheck source=lib/diagnostics.sh
+source "$DIR/lib/diagnostics.sh"
+# shellcheck source=lib/backup.sh
+source "$DIR/lib/backup.sh"
+# shellcheck source=lib/backup_restore.sh
+source "$DIR/lib/backup_restore.sh"
 
-# Resolve installer dir if run via curl bootstrap
-if [ ! -f "$DIR/panel.sh" ]; then
-  REPO_URL="${REPO_URL:-}"
-  if [ -z "$REPO_URL" ]; then
-    read -rp "Repository URL (git clone URL): " REPO_URL
-  fi
-  INSTALL_DIR="${INSTALL_DIR:-/opt/silentpanel-installer}"
-  if [ ! -d "$INSTALL_DIR/.git" ]; then
-    git clone "$REPO_URL" "$INSTALL_DIR"
-  else
-    git -C "$INSTALL_DIR" pull --ff-only || true
-  fi
-  DIR="$INSTALL_DIR/installer"
-  source "$DIR/lib/common.sh"
-fi
+show_help() {
+  cat <<'HELP'
+SILENTPANEL installer and manager
 
-banner
+Usage:
+  silentpanel                         Open the interactive manager menu
+  silentpanel install panel           Install or update the panel
+  silentpanel install node            Install a node (server host)
+  silentpanel install cloudflare      Configure Cloudflare DNS with an API token
+  silentpanel install cloudflared     Install and configure Cloudflare Tunnel
+  silentpanel install domain          Configure domain and Let's Encrypt SSL
+  silentpanel update                  Update SILENTPANEL safely
+  silentpanel repair                  Diagnose and repair the installation
+  silentpanel requirements            Check system requirements
+  silentpanel status                  Show installation status
+  silentpanel logs [service]          Show service logs
+  silentpanel backup                  Back up config and database
+  silentpanel restore                 Restore from a backup
+  silentpanel start|stop|restart      Control panel services
+  silentpanel uninstall               Uninstall SILENTPANEL
 
-show_status() { bash "$DIR/status.sh"; }
-run_panel() { bash "$DIR/panel.sh"; }
-run_node() { bash "$DIR/node.sh"; }
-run_cf() { bash "$DIR/cloudflare.sh"; }
-run_cfd() { bash "$DIR/cloudflared.sh"; }
-run_domain() { bash "$DIR/domain.sh"; }
-run_all() {
-  run_panel
-  run_node
-  run_cf
-  run_cfd
-  run_domain
+Common environment variables for non-interactive use:
+  Panel:   REPO_URL, APP_DIR, ACCESS_METHOD (cloudflare|proxy|ip|later),
+           PANEL_DOMAIN, ADMIN_USERNAME, ADMIN_EMAIL, ADMIN_PASSWORD,
+           CREATE_SWAP=yes, DB_RESET_PASSWORD=yes
+  Node:    PANEL_URL, ENROLLMENT_TOKEN, PUBLIC_ADDRESS, NODE_NAME, NODE_LOCATION
+  Update:  GIT_BRANCH
+  Repair:  REPAIR_AUTO=yes
+  Restore: RESTORE_FILE, RESTORE_CONFIRM=yes
+  Uninstall: UNINSTALL_CONFIRM=yes, UNINSTALL_REMOVE_DATA=1
+
+Examples:
+  sudo ACCESS_METHOD=ip ADMIN_USERNAME=admin ADMIN_EMAIL=admin@example.com \
+    ADMIN_PASSWORD='StrongPass123' bash installer/install.sh install panel
+  sudo PANEL_URL=https://panel.example.com/api/v1 ENROLLMENT_TOKEN=... \
+    PUBLIC_ADDRESS=1.2.3.4 bash installer/install.sh install node
+HELP
 }
-run_update() { bash "$DIR/update.sh"; }
-run_repair() { bash "$DIR/repair.sh"; }
-run_backup() { bash "$DIR/backup.sh"; }
-run_restore() { bash "$DIR/restore.sh"; }
-run_uninstall() { bash "$DIR/uninstall.sh"; }
 
-# Non-interactive flags
-if [ "${1:-}" != "" ]; then
-  case "$1" in
-    install) shift; case "${1:-all}" in
-      panel) run_panel ;; node) run_node ;; cloudflare) run_cf ;; cloudflared) run_cfd ;; domain) run_domain ;; all) run_all ;; *) die "Unknown component: $1" ;; esac ;;
+menu_loop() {
+  while true; do
+    banner
+    echo "SILENTPANEL INSTALLATION MANAGER"
+    echo ""
+    echo "  1. Install Panel"
+    echo "  2. Install Node"
+    echo "  3. Configure Cloudflare DNS"
+    echo "  4. Install Cloudflare Tunnel"
+    echo "  5. Update SILENTPANEL"
+    echo "  6. Repair Installation"
+    echo "  7. Check System Requirements"
+    echo "  8. View Installation Status"
+    echo "  9. Uninstall SILENTPANEL"
+    echo " 10. Exit"
+    echo ""
+    local choice=""
+    if ! IFS= read -r -p "Select an option: " choice; then
+      echo ""
+      exit 0
+    fi
+    echo ""
+    case "$choice" in
+      1) run_panel || warn "Panel installation did not complete. Check the messages above." ;;
+      2) run_node || warn "Node installation did not complete. Check the messages above." ;;
+      3) cf_configure_dns || warn "Cloudflare DNS setup did not complete." ;;
+      4) run_cloudflared_menu || warn "Cloudflare Tunnel setup did not complete." ;;
+      5) run_update || warn "Update did not complete. Check the messages above." ;;
+      6) run_repair || warn "Repair reported remaining issues." ;;
+      7) show_requirements ;;
+      8) show_status ;;
+      9) uninstall_panel || warn "Uninstall did not complete." ;;
+      10|0|q|Q) info "Goodbye."; exit 0 ;;
+      *) warn "Invalid option. Enter a number from 1 to 10." ;;
+    esac
+    echo ""
+    read -r -p "Press ENTER to return to the menu..." _ || exit 0
+  done
+}
+
+_ERR_SHOWN=0
+trap 'rc=$?; if [ "${_ERR_SHOWN:-0}" -eq 0 ]; then _ERR_SHOWN=1; err "Installer stopped with an error (exit ${rc}). Log: ${LOG_FILE}"; fi' ERR
+
+if [ "$#" -gt 0 ]; then
+  cmd="$1"; shift
+  case "$cmd" in
+    --help|-h|help) show_help ;;
+    install)
+      component="${1:-}"; shift || true
+      case "$component" in
+        panel) run_panel ;;
+        node) run_node ;;
+        cloudflare) cf_configure_dns ;;
+        cloudflared) run_cloudflared_menu ;;
+        domain) configure_domain_menu ;;
+        all)
+          run_panel
+          run_node
+          ;;
+        "") die "Component required: panel, node, cloudflare, cloudflared, domain or all" ;;
+        *) die "Unknown component: ${component}" ;;
+      esac
+      ;;
+    menu) ensure_tty; require_tty || die "No interactive terminal. Use 'silentpanel --help'."; menu_loop ;;
     update) run_update ;;
     repair) run_repair ;;
+    requirements|check) show_requirements ;;
     status) show_status ;;
-    restart) systemctl restart silentpanel-api silentpanel-web 2>/dev/null || true; ok "Restarted" ;;
-    stop) systemctl stop silentpanel-api silentpanel-web 2>/dev/null || true; ok "Stopped" ;;
-    start) systemctl start silentpanel-api silentpanel-web 2>/dev/null || true; ok "Started" ;;
+    logs) show_logs "${1:-silentpanel-api}" ;;
+    logs-all) show_all_logs ;;
     backup) run_backup ;;
     restore) run_restore ;;
-    uninstall) run_uninstall ;;
-    logs) journalctl -u silentpanel-api -u silentpanel-web -n 100 --no-pager ;;
-    *) die "Unknown command: $1" ;;
+    uninstall) uninstall_panel ;;
+    restart)
+      systemctl restart silentpanel-api silentpanel-web || die "Could not restart services"
+      start_panel_services || die "Services failed health checks after restart"
+      ;;
+    stop)
+      systemctl stop silentpanel-web silentpanel-api || die "Could not stop services"
+      ok "Services stopped"
+      ;;
+    start)
+      start_panel_services || die "Services failed health checks after start"
+      ;;
+    *) die "Unknown command: ${cmd}. Run with --help for usage." ;;
   esac
   exit 0
 fi
 
-while true; do
-  echo ""
-  echo "  1. Install SILENTPANEL Panel"
-  echo "  2. Install Node"
-  echo "  3. Install Cloudflare Integration"
-  echo "  4. Install Cloudflared Tunnel"
-  echo "  5. Configure Domain & SSL"
-  echo "  6. Install All Components"
-  echo "  7. Update SILENTPANEL"
-  echo "  8. Repair Installation"
-  echo "  9. Check System Status"
-  echo " 10. Backup & Restore"
-  echo " 11. Uninstall SILENTPANEL"
-  echo "  0. Exit"
-  echo ""
-  read -rp "Select an option: " mode
-  case "$mode" in
-    1) run_panel ;;
-    2) run_node ;;
-    3) run_cf ;;
-    4) run_cfd ;;
-    5) run_domain ;;
-    6) run_all ;;
-    7) run_update ;;
-    8) run_repair ;;
-    9) show_status ;;
-    10) echo "  a. Backup"; echo "  b. Restore"; read -rp "Choice: " c; case "$c" in a) run_backup ;; b) run_restore ;; *) warn "Invalid" ;; esac ;;
-    11) run_uninstall ;;
-    0) exit 0 ;;
-    *) warn "Invalid option" ;;
-  esac
-done
+ensure_tty
+require_tty || die "No interactive terminal. Use 'silentpanel --help' for non-interactive commands."
+menu_loop

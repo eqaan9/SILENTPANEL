@@ -27,7 +27,7 @@ export class ConsoleGateway implements OnGatewayConnection, OnGatewayDisconnect 
     try {
       const token = (client.handshake.auth?.token as string) || (client.handshake.query?.token as string);
       if (!token) throw new Error('no token');
-      const payload = this.jwt.verify(token, { secret: process.env.JWT_SECRET ?? 'dev-secret-change-me' });
+      const payload = this.jwt.verify(token);
       (client as any).user = payload;
       client.emit('ready', { userId: payload.sub });
     } catch {

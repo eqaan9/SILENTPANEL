@@ -26,7 +26,7 @@ export default function NodesPage() {
     setEnrollToken(res.token);
     const base = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1';
     const panelUrl = base.startsWith('http') ? base : `${window.location.origin}${base}`;
-    setEnrollCmd(`PANEL_URL=${panelUrl} ENROLLMENT_TOKEN=${res.token} PUBLIC_ADDRESS=<this-node-ip> bash installer/node.sh`);
+    setEnrollCmd(`curl -fsSL https://raw.githubusercontent.com/eqaan9/SILENTPANEL/main/install.sh | sudo PANEL_URL=${panelUrl} ENROLLMENT_TOKEN=${res.token} PUBLIC_ADDRESS=<this-node-ip> bash -s -- install node`);
   }
 
   return (
