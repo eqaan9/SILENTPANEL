@@ -18,7 +18,7 @@ installer/
     install-dependencies.sh Install missing packages and Node.js
     database.sh             PostgreSQL user/database setup and Prisma steps
     redis.sh                Redis detection, install and connectivity test
-    cloudflare.sh           Cloudflare login, tunnel and token DNS setup
+    cloudflare.sh           Cloudflare Tunnel install, token connection and panel routing
     panel.sh                Panel installation wizard
     node.sh                 Node wizard (Docker, Go, silentagent)
     services.sh             Service user, env files and systemd units
@@ -44,7 +44,8 @@ list. Important variables:
 
 | Component | Variables |
 | --- | --- |
-| Panel | `REPO_URL`, `APP_DIR`, `ACCESS_METHOD=cloudflare\|proxy\|ip\|later`, `PANEL_DOMAIN`, `ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` |
+| Panel | `REPO_URL`, `APP_DIR`, `ACCESS_METHOD=cloudflare\|proxy\|ip\|later`, `PANEL_DOMAIN`, `CLOUDFLARE_TUNNEL_TOKEN`, `CF_API_TOKEN`, `ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` |
+| Cloudflare Tunnel | `CLOUDFLARE_TUNNEL_TOKEN` (or `TUNNEL_TOKEN`), `CLOUDFLARE_TUNNEL_REPLACE=yes` |
 | Node | `PANEL_URL`, `ENROLLMENT_TOKEN`, `PUBLIC_ADDRESS`, `NODE_NAME`, `NODE_LOCATION` |
 | Update | `GIT_BRANCH` |
 | Repair | `REPAIR_AUTO=yes` |

@@ -14,6 +14,7 @@ run_update() {
   require_root
   ensure_supported_os
   detect_os
+  require_systemd || return 1
   local app_dir="${APP_DIR:-/opt/silentpanel}"
   APP_DIR="$app_dir"
   export APP_DIR

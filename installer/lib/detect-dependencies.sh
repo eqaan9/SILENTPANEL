@@ -52,17 +52,6 @@ env_file_present() { [ -f "$APP_DIR/.env" ]; }
 
 cloudflared_installed() { command_exists cloudflared; }
 
-# Authentication means a valid cert.pem from `cloudflared tunnel login`.
-cloudflared_authenticated() {
-  [ -s "${HOME:-/root}/.cloudflared/cert.pem" ] || [ -s /root/.cloudflared/cert.pem ] || [ -s /etc/cloudflared/cert.pem ]
-}
-
-cloudflared_tunnel_configured() {
-  [ -s /etc/cloudflared/config.yml ] || [ -s /etc/cloudflared/config.yaml ]
-}
-
-cloudflared_service_active() { service_active cloudflared; }
-
 # Print a human-readable detection table for the panel installer.
 detect_panel_dependencies() {
   section "Dependency detection"
@@ -88,7 +77,8 @@ detect_panel_dependencies() {
   line "OpenSSL" "$(command_exists openssl && openssl version 2>/dev/null || echo 'not installed')"
   line "Python 3" "$(command_exists python3 && python3 --version 2>&1 || echo 'not installed')"
   line "cloudflared" "$(cloudflared_installed && echo installed || echo 'not installed')"
-  line "Cloudflare auth" "$(cloudflared_authenticated && echo authenticated || echo 'not authenticated')"
+  line "Cloudflare service" "$(service_status_label cloudflared)"
+  line "Cloudflare tunnel" "$(cloudflared_connection_state)"
 }
 
 detect_install_state() {
@@ -101,9 +91,9 @@ detect_install_state() {
   line "Prisma client" "$(prisma_client_generated && echo generated || echo missing)"
   line "API build" "$([ -f "$APP_DIR/apps/api/dist/main.js" ] && echo present || echo missing)"
   line "Web build" "$([ -f "$APP_DIR/apps/web/.next/BUILD_ID" ] && echo present || echo missing)"
-  line "API service" "$(service_active silentpanel-api && echo active || echo inactive)"
-  line "Web service" "$(service_active silentpanel-web && echo active || echo inactive)"
-  line "Nginx" "$(service_active nginx && echo active || echo inactive)"
+  line "API service" "$(service_status_label silentpanel-api)"
+  line "Web service" "$(service_status_label silentpanel-web)"
+  line "Nginx" "$(service_status_label nginx)"
   if postgres_active; then
     line "Database silentpanel" "$(db_exists silentpanel && echo exists || echo missing)"
     line "Database user" "$(db_role_exists silentpanel && echo exists || echo missing)"

@@ -157,8 +157,3 @@ configure_domain_menu() {
   warn "Check: curl -v https://${domain}/api/v1/health"
   return 1
 }
-
-# Menu option: configure Cloudflare DNS (token-based) for the panel domain.
-run_cloudflare_dns_menu() {
-  cf_configure_dns
-}

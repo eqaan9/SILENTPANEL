@@ -241,7 +241,47 @@ public_ip() {
   printf '%s' "$ip"
 }
 
-service_active() { systemctl is-active --quiet "$1" 2>/dev/null; }
+# True only when systemd is really running (not just installed).
+systemd_running() {
+  command_exists systemctl || return 1
+  [ -d /run/systemd/system ] || return 1
+  local state
+  state="$(systemctl is-system-running 2>/dev/null || true)"
+  case "$state" in
+    running|degraded|starting|initializing) return 0 ;;
+  esac
+  return 1
+}
+
+require_systemd() {
+  if systemd_running; then return 0; fi
+  err "systemd is not running on this system."
+  err "SILENTPANEL needs systemd to start and keep its services running."
+  err "This is common in containers without systemd. Use a normal VPS with systemd,"
+  err "or start the container with systemd. No services were changed."
+  return 1
+}
+
+# service_active never reports active when systemd is not running.
+service_active() {
+  systemd_running || return 1
+  systemctl is-active --quiet "$1" 2>/dev/null
+}
+
+service_status_label() {
+  local svc="$1"
+  if ! systemd_running; then
+    printf 'not checked (systemd not running)'
+    return 0
+  fi
+  if systemctl is-active --quiet "$svc" 2>/dev/null; then
+    printf 'active'
+  elif systemctl cat "${svc}.service" >/dev/null 2>&1; then
+    printf 'inactive'
+  else
+    printf 'not installed'
+  fi
+}
 
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 

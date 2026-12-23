@@ -46,9 +46,8 @@ Usage:
   silentpanel                         Open the interactive manager menu
   silentpanel install panel           Install or update the panel
   silentpanel install node            Install a node (server host)
-  silentpanel install cloudflare      Configure Cloudflare DNS with an API token
-  silentpanel install cloudflared     Install and configure Cloudflare Tunnel
-  silentpanel install domain          Configure domain and Let's Encrypt SSL
+  silentpanel install cloudflared     Install and connect a Cloudflare Tunnel (alias: cloudflare)
+  silentpanel install domain          Reconfigure panel domain and Let's Encrypt SSL
   silentpanel update                  Update SILENTPANEL safely
   silentpanel repair                  Diagnose and repair the installation
   silentpanel requirements            Check system requirements
@@ -62,7 +61,8 @@ Usage:
 Common environment variables for non-interactive use:
   Panel:   REPO_URL, APP_DIR, ACCESS_METHOD (cloudflare|proxy|ip|later),
            PANEL_DOMAIN, ADMIN_USERNAME, ADMIN_EMAIL, ADMIN_PASSWORD,
-           CREATE_SWAP=yes, DB_RESET_PASSWORD=yes
+           CLOUDFLARE_TUNNEL_TOKEN, CF_API_TOKEN, CREATE_SWAP=yes,
+           DB_RESET_PASSWORD=yes
   Node:    PANEL_URL, ENROLLMENT_TOKEN, PUBLIC_ADDRESS, NODE_NAME, NODE_LOCATION
   Update:  GIT_BRANCH
   Repair:  REPAIR_AUTO=yes
@@ -84,14 +84,13 @@ menu_loop() {
     echo ""
     echo "  1. Install Panel"
     echo "  2. Install Node"
-    echo "  3. Configure Cloudflare DNS"
-    echo "  4. Install Cloudflare Tunnel"
-    echo "  5. Update SILENTPANEL"
-    echo "  6. Repair Installation"
-    echo "  7. Check System Requirements"
-    echo "  8. View Installation Status"
-    echo "  9. Uninstall SILENTPANEL"
-    echo " 10. Exit"
+    echo "  3. Install / Connect Cloudflare Tunnel"
+    echo "  4. Update SILENTPANEL"
+    echo "  5. Repair Installation"
+    echo "  6. Check System Requirements"
+    echo "  7. View Installation Status"
+    echo "  8. Uninstall SILENTPANEL"
+    echo "  9. Exit"
     echo ""
     local choice=""
     if ! IFS= read -r -p "Select an option: " choice; then
@@ -102,15 +101,14 @@ menu_loop() {
     case "$choice" in
       1) run_panel || warn "Panel installation did not complete. Check the messages above." ;;
       2) run_node || warn "Node installation did not complete. Check the messages above." ;;
-      3) cf_configure_dns || warn "Cloudflare DNS setup did not complete." ;;
-      4) run_cloudflared_menu || warn "Cloudflare Tunnel setup did not complete." ;;
-      5) run_update || warn "Update did not complete. Check the messages above." ;;
-      6) run_repair || warn "Repair reported remaining issues." ;;
-      7) show_requirements ;;
-      8) show_status ;;
-      9) uninstall_panel || warn "Uninstall did not complete." ;;
-      10|0|q|Q) info "Goodbye."; exit 0 ;;
-      *) warn "Invalid option. Enter a number from 1 to 10." ;;
+      3) run_cloudflared_menu || warn "Cloudflare Tunnel setup did not complete." ;;
+      4) run_update || warn "Update did not complete. Check the messages above." ;;
+      5) run_repair || warn "Repair reported remaining issues." ;;
+      6) show_requirements ;;
+      7) show_status ;;
+      8) uninstall_panel || warn "Uninstall did not complete." ;;
+      9|0|q|Q) info "Goodbye."; exit 0 ;;
+      *) warn "Invalid option. Enter a number from 1 to 9." ;;
     esac
     echo ""
     read -r -p "Press ENTER to return to the menu..." _ || exit 0
@@ -126,30 +124,31 @@ if [ "$#" -gt 0 ]; then
     --help|-h|help) show_help ;;
     install)
       component="${1:-}"; shift || true
+      rc=0
       case "$component" in
-        panel) run_panel ;;
-        node) run_node ;;
-        cloudflare) cf_configure_dns ;;
-        cloudflared) run_cloudflared_menu ;;
-        domain) configure_domain_menu ;;
+        panel) run_panel || rc=$? ;;
+        node) run_node || rc=$? ;;
+        cloudflare|cloudflared) run_cloudflared_menu || rc=$? ;;
+        domain) configure_domain_menu || rc=$? ;;
         all)
-          run_panel
-          run_node
+          run_panel || rc=$?
+          if [ "$rc" -eq 0 ]; then run_node || rc=$?; fi
           ;;
-        "") die "Component required: panel, node, cloudflare, cloudflared, domain or all" ;;
+        "") die "Component required: panel, node, cloudflared, domain or all" ;;
         *) die "Unknown component: ${component}" ;;
       esac
+      exit "$rc"
       ;;
     menu) ensure_tty; require_tty || die "No interactive terminal. Use 'silentpanel --help'."; menu_loop ;;
-    update) run_update ;;
-    repair) run_repair ;;
+    update) rc=0; run_update || rc=$?; exit "$rc" ;;
+    repair) rc=0; run_repair || rc=$?; exit "$rc" ;;
     requirements|check) show_requirements ;;
     status) show_status ;;
     logs) show_logs "${1:-silentpanel-api}" ;;
     logs-all) show_all_logs ;;
-    backup) run_backup ;;
-    restore) run_restore ;;
-    uninstall) uninstall_panel ;;
+    backup) rc=0; run_backup || rc=$?; exit "$rc" ;;
+    restore) rc=0; run_restore || rc=$?; exit "$rc" ;;
+    uninstall) rc=0; uninstall_panel || rc=$?; exit "$rc" ;;
     restart)
       systemctl restart silentpanel-api silentpanel-web || die "Could not restart services"
       start_panel_services || die "Services failed health checks after restart"

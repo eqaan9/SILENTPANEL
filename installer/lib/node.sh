@@ -109,6 +109,7 @@ run_node() {
   require_root
   ensure_supported_os
   detect_os
+  require_systemd || return 1
 
   APP_DIR="${APP_DIR:-/opt/silentpanel}"
   export APP_DIR

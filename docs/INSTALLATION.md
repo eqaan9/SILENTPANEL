@@ -28,26 +28,31 @@ This opens the installation manager:
 ```text
 1. Install Panel
 2. Install Node
-3. Configure Cloudflare DNS
-4. Install Cloudflare Tunnel
-5. Update SILENTPANEL
-6. Repair Installation
-7. Check System Requirements
-8. View Installation Status
-9. Uninstall SILENTPANEL
-10. Exit
+3. Install / Connect Cloudflare Tunnel
+4. Update SILENTPANEL
+5. Repair Installation
+6. Check System Requirements
+7. View Installation Status
+8. Uninstall SILENTPANEL
+9. Exit
 ```
 
 Choose `1` to install the panel. The wizard explains each step:
 
 1. Installation directory (default `/opt/silentpanel`).
 2. Access method: Cloudflare Tunnel, existing reverse proxy, public IP HTTP, or configure later.
-3. PostgreSQL: created and configured automatically, or reused if valid.
-4. Redis: installed and checked automatically.
-5. First administrator: username, email and strong password.
-6. Summary and confirmation.
-7. Automatic install: packages, Node.js, repository, npm packages, Prisma Client,
+3. Cloudflare Tunnel (if selected): detect `cloudflared`, install it if missing,
+   connect a tunnel with a hidden token if needed, then ask for the panel domain
+   (for example `panel.example.com`). Automatic DNS/tunnel routing uses an
+   optional API token with Account - Cloudflare Tunnel - Edit, Zone - Read and
+   Zone - DNS - Edit permissions, requested only at this stage.
+4. PostgreSQL: created and configured automatically, or reused if valid.
+5. Redis: installed and checked automatically.
+6. First administrator: username, email and strong password.
+7. Summary and confirmation.
+8. Automatic install: packages, Node.js, repository, npm packages, Prisma Client,
    migrations, first administrator, builds, systemd services, Nginx, health checks.
+   For Cloudflare, the installer checks `https://<panel-domain>/api/v1/health`.
 
 ## Non-interactive panel install
 
@@ -68,8 +73,20 @@ sudo ACCESS_METHOD=proxy PANEL_DOMAIN=panel.example.com \
   bash installer/install.sh install panel
 ```
 
-For a Cloudflare Tunnel, run interactively so you can complete
-`cloudflared tunnel login` in a browser.
+For a Cloudflare Tunnel with a connected tunnel, set `PANEL_DOMAIN` and optionally
+`CF_API_TOKEN` for automatic DNS/tunnel routing. If no tunnel is connected yet,
+set `CLOUDFLARE_TUNNEL_TOKEN` (non-interactive) or run interactively.
+
+```bash
+sudo ACCESS_METHOD=cloudflare PANEL_DOMAIN=panel.example.com \
+  CLOUDFLARE_TUNNEL_TOKEN='<tunnel-token>' \
+  ADMIN_USERNAME=admin ADMIN_EMAIL=admin@example.com \
+  ADMIN_PASSWORD='YourStrongPass123' \
+  bash installer/install.sh install panel
+```
+
+The installer checks that systemd is running. Containers without systemd are
+rejected with a clear message because persistent services cannot run there.
 
 ## Node install
 

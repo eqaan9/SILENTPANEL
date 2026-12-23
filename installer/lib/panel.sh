@@ -106,6 +106,7 @@ run_panel() {
   require_root
   ensure_supported_os
   detect_os
+  require_systemd || return 1
 
   APP_DIR="${APP_DIR:-/opt/silentpanel}"
   export APP_DIR
@@ -150,7 +151,7 @@ run_panel() {
   # Step 2: access method + domain
   section "Step 2 - Domain and access"
   info "How will users open the panel?"
-  info "  1. Cloudflare Tunnel (automatic DNS + tunnel, needs Cloudflare login)"
+  info "  1. Cloudflare Tunnel (install/connect a tunnel, then ask for the panel domain)"
   info "  2. Existing reverse proxy (your proxy forwards to this server)"
   info "  3. Public IP with HTTP (no domain yet)"
   info "  4. Configure later"
@@ -174,42 +175,53 @@ run_panel() {
     *) die "Invalid ACCESS_METHOD '${access_method}'. Use cloudflare, proxy, ip or later." ;;
   esac
 
+  local cf_route_configured=0
   if [ "$access_method" = "cloudflare" ]; then
-    section "Cloudflare detection"
+    section "Cloudflare Tunnel detection"
     cf_detect
     if [ "$CF_INSTALLED" -ne 1 ]; then
       info "cloudflared is not installed. Installing it now."
-      cf_install_cloudflared
+      if ! cf_install_cloudflared; then
+        err "Panel installation stopped: cloudflared could not be installed."
+        return 1
+      fi
       cf_detect
     else
       ok "cloudflared is already installed"
     fi
-    if [ "$CF_AUTH" -ne 1 ]; then
-      info "cloudflared is installed but Cloudflare is not authenticated."
-      if ! cf_login; then
-        warn "Cloudflare authentication was not completed."
-        if can_prompt && confirm "Continue with public IP HTTP instead?"; then
-          access_method="ip"
-        else
-          die "Stopped. Authenticate Cloudflare with 'cloudflared tunnel login', then run again."
-        fi
+    if [ "$CF_CONNECTED" -ne 1 ]; then
+      info "cloudflared is installed, but no tunnel is connected."
+      if ! cf_prompt_tunnel_token; then
+        err "Panel installation stopped: a valid Cloudflare tunnel token is required."
+        return 1
       fi
+      if ! cf_connect_tunnel "$CF_TUNNEL_TOKEN_VALUE"; then
+        unset CF_TUNNEL_TOKEN_VALUE
+        err "Panel installation stopped: the Cloudflare Tunnel is not connected."
+        return 1
+      fi
+      unset CF_TUNNEL_TOKEN_VALUE
     else
-      ok "Cloudflare is already authenticated (login not needed)"
+      ok "Cloudflare Tunnel is already connected"
     fi
   fi
 
   if [ "$access_method" = "cloudflare" ] || [ "$access_method" = "proxy" ]; then
     if [ -z "$domain" ]; then
       require_tty || die "PANEL_DOMAIN is required for ${access_method} access. Example: panel.example.com"
+      info "Panel domain:"
+      info "Example: panel.example.com"
       while true; do
-        domain="$(ask_required "Panel domain (example: panel.example.com)")"
+        domain="$(ask_required "Panel domain")"
         validate_domain "$domain" && break
         warn "Enter a valid domain, for example panel.example.com"
       done
     fi
     validate_domain "$domain" || die "Invalid PANEL_DOMAIN: ${domain}"
-    if [ "$access_method" = "proxy" ]; then
+    if [ "$access_method" = "cloudflare" ]; then
+      cf_route_panel_domain "$domain"
+      cf_route_configured="${CF_ROUTE_CONFIGURED:-0}"
+    else
       info "Your existing reverse proxy should forward https://${domain} to http://127.0.0.1:80 on this server."
     fi
   fi
@@ -268,7 +280,11 @@ run_panel() {
   echo "  Public URL             : ${web_origin}"
   echo "  Database               : PostgreSQL $(postgres_installed && echo installed || echo 'to install') (user/db: silentpanel)"
   echo "  Redis                  : $(redis_installed && echo installed || echo 'to install')"
-  echo "  Cloudflare             : $([ "$access_method" = "cloudflare" ] && echo 'tunnel setup after install' || echo 'not used')"
+  if [ "$access_method" = "cloudflare" ]; then
+    echo "  Cloudflare             : tunnel connected; panel route $([ "$cf_route_configured" -eq 1 ] && echo automatic || echo manual)"
+  else
+    echo "  Cloudflare             : not used"
+  fi
   echo "  Administrator          : ${ADMIN_USERNAME:-existing users kept}"
   echo "  Components to install  : missing system packages, Node.js if needed, Prisma Client, API, Web, systemd services, Nginx"
   echo "  Components reused      : existing compatible packages, database, Redis, Cloudflare login, repository checkout"
@@ -333,26 +349,38 @@ run_panel() {
   configure_firewall
   install_cli
 
-  if [ "$access_method" = "cloudflare" ]; then
-    section "Cloudflare Tunnel"
-    if ! cf_setup_tunnel "$domain"; then
-      warn "Panel is running, but Cloudflare Tunnel setup did not finish. Re-run option 4 in 'sudo silentpanel'."
-    fi
-  fi
-
   # Verify through Nginx as well.
+  local public_ok=0
   if health_check "http://127.0.0.1/api/v1/health" 15; then
     ok "Reverse proxy health check passed"
   else
     warn "Direct API health passed, but the Nginx path did not respond yet. Check: nginx -t && systemctl status nginx"
   fi
+  if [ "$access_method" = "cloudflare" ]; then
+    info "Checking public panel URL https://${domain}/api/v1/health"
+    if health_check "https://${domain}/api/v1/health" 45; then
+      ok "Panel is reachable at https://${domain}"
+      public_ok=1
+    else
+      warn "Panel is running, but https://${domain} did not respond through Cloudflare yet."
+      warn "Check the tunnel Public Hostname (service ${CF_TUNNEL_SERVICE}) and the DNS record for ${domain}."
+      info "Manual routing steps:"
+      cf_print_manual_routing_instructions "$domain"
+    fi
+  fi
 
   section "Installation complete"
   ok "SILENTPANEL Panel is installed at ${APP_DIR}"
   case "$access_method" in
-    cloudflare|proxy) echo "  Panel URL : https://${domain}" ;;
+    cloudflare|proxy)
+      if [ "$access_method" = "cloudflare" ] && [ "$public_ok" -ne 1 ]; then
+        echo "  Panel URL : https://${domain} (not reachable through Cloudflare yet)"
+      else
+        echo "  Panel URL : https://${domain}"
+      fi
+      ;;
     ip) echo "  Panel URL : http://$(public_ip)/" ;;
-    later) echo "  Panel URL : http://$(public_ip)/ (configure a domain with option 3 or 4 later)" ;;
+    later) echo "  Panel URL : http://$(public_ip)/ (configure a domain later with 'sudo silentpanel install domain')" ;;
   esac
   [ -n "${ADMIN_USERNAME:-}" ] && [ "$skip_admin" -eq 0 ] && echo "  Admin user: ${ADMIN_USERNAME}"
   echo "  Manage    : sudo silentpanel"

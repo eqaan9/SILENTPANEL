@@ -14,14 +14,13 @@ The installer opens an interactive menu:
 ```text
 1. Install Panel
 2. Install Node
-3. Configure Cloudflare DNS
-4. Install Cloudflare Tunnel
-5. Update SILENTPANEL
-6. Repair Installation
-7. Check System Requirements
-8. View Installation Status
-9. Uninstall SILENTPANEL
-10. Exit
+3. Install / Connect Cloudflare Tunnel
+4. Update SILENTPANEL
+5. Repair Installation
+6. Check System Requirements
+7. View Installation Status
+8. Uninstall SILENTPANEL
+9. Exit
 ```
 
 ## Supported systems
@@ -39,8 +38,9 @@ Choose `1. Install Panel`. The wizard asks:
 
 1. **Installation directory** — default `/opt/silentpanel`. Press ENTER to use it.
 2. **Access method** — Cloudflare Tunnel, existing reverse proxy, public IP HTTP, or configure later.
-3. **Domain** — for example `panel.example.com` (needed for Cloudflare or reverse proxy).
-4. **Administrator account** — username (example `admin`), email (example `admin@example.com`), and a strong password.
+3. **Cloudflare Tunnel** — when selected, the installer checks for `cloudflared`, installs it if missing, connects a tunnel with a hidden token if needed, and only then asks for the panel domain (for example `panel.example.com`).
+4. **Domain** — the panel hostname used to open SILENTPANEL (needed for Cloudflare or reverse proxy).
+5. **Administrator account** — username (example `admin`), email (example `admin@example.com`), and a strong password.
 
 PostgreSQL, Redis, Node.js, Git, Prisma Client, migrations, builds, systemd
 services and Nginx are set up automatically. Existing valid settings and data
@@ -75,26 +75,61 @@ separate from registering the node: the enrollment token connects them.
 
 ## Cloudflare
 
-### DNS (API token)
+The installer supports a token-based (remotely-managed) Cloudflare Tunnel. You
+can connect the tunnel before installing SILENTPANEL, or let the panel wizard
+connect it.
 
-Menu option `3` asks for a Cloudflare API token with **Zone:Read** and
-**Zone:DNS:Edit** permissions, your zone (example `example.com`), the panel
-domain (example `panel.example.com`), and the server public IP. It detects and
-reuses an existing record or asks before changing it. The token is stored in
-`/etc/silentpanel/cloudflare.token` with mode 600 and is never printed.
+### Install / Connect Cloudflare Tunnel (menu option 3)
 
-### Tunnel
+1. Detects whether `cloudflared` is installed and reuses it if present.
+2. Installs `cloudflared` if missing. It tries Cloudflare's package repository
+   first, then official Cloudflare release files from GitHub if the repository
+   is unreachable. It stops with the real error if the binary is still missing.
+3. Asks for the tunnel token with hidden input. Get it from the Cloudflare
+   dashboard: **Zero Trust / Networking > Tunnels**, create a Cloudflared
+   tunnel (or open your tunnel), and copy the token from the Overview page or
+   connector setup screen.
+4. Connects the tunnel as a systemd service and checks the journal for a real
+   registered connection before reporting success.
 
-Menu option `4` checks whether `cloudflared` is installed and authenticated.
-It never confuses "installed" with "logged in". If needed it installs
-`cloudflared` from Cloudflare's repository, starts `cloudflared tunnel login`
-(open the printed URL in a browser), creates or reuses a tunnel, routes DNS,
-and verifies the service. If you skip Cloudflare, use public IP HTTP or your
-own reverse proxy.
+This option does not ask for a domain, does not ask for a DNS API token, and
+does not change DNS records. The tunnel token is stored in
+`/etc/silentpanel/cloudflared.env` with mode 600 and is never printed or logged.
+If a tunnel is already connected, the installer shows its status and lets you
+keep or replace it.
+
+### Panel installation with Cloudflare Tunnel
+
+Choose `1. Install Panel` and access method `1. Cloudflare Tunnel`. The wizard
+installs or reuses `cloudflared`, connects a tunnel if needed, and then asks for
+the panel domain (for example `panel.example.com`). A tunnel token only
+connects the tunnel; it does not allow DNS or tunnel route changes. To route
+the panel hostname automatically, the wizard can use an optional Cloudflare API
+token with these permissions:
+
+- **Account - Cloudflare Tunnel - Edit** (or Cloudflare One Connector: cloudflared - Edit)
+- **Zone - Read**
+- **Zone - DNS - Edit**
+
+Without an API token, the wizard shows the exact dashboard steps to add a
+Public Hostname that forwards to `http://localhost:80` and the matching CNAME
+record. At the end it tests `https://<panel-domain>/api/v1/health` and reports
+only what was actually verified.
+
+### Domain roles
+
+- **Panel hostname** — the address used to open SILENTPANEL (asked only during
+  panel installation or explicit domain reconfiguration).
+- **Server hostname** — a customer domain or subdomain for a Minecraft server,
+  managed inside the panel (Domains page and Cloudflare integration).
+- **Node address and port** — the actual node connection endpoint from the
+  panel Nodes/Allocations pages.
+
+The installer does not configure customer DNS records.
 
 ## Domain and SSL
 
-Use the domain command (the menu handles Cloudflare DNS and tunnel):
+Use the domain command to reconfigure the panel hostname and Let's Encrypt SSL:
 
 ```bash
 sudo silentpanel install domain
@@ -125,7 +160,7 @@ Useful commands:
 
 ## Update
 
-Menu option `5` or `sudo silentpanel update`. The updater backs up `.env` and
+Menu option `4` or `sudo silentpanel update`. The updater backs up `.env` and
 the database, fetches the current branch, installs changed dependencies,
 regenerates Prisma Client, applies safe migrations (never a reset), rebuilds,
 restarts, and checks health. `.env` is not overwritten. If a step fails, the
@@ -133,14 +168,14 @@ previous commit and config backup are shown as recovery steps.
 
 ## Repair
 
-Menu option `6` or `sudo silentpanel repair`. It checks packages, Node.js,
+Menu option `5` or `sudo silentpanel repair`. It checks packages, Node.js,
 PostgreSQL, Redis, Nginx, database connection, Prisma Client, pending
 migrations, build output, environment variables, systemd units, permissions,
 ports, and Cloudflare status. It offers safe fixes and never deletes data.
 
 ## Uninstall
 
-Menu option `9` or `sudo silentpanel uninstall`. Services, Nginx config and
+Menu option `8` or `sudo silentpanel uninstall`. Services, Nginx config and
 the CLI are removed. The PostgreSQL database is preserved. You can choose
 whether to remove the application directory.
 
@@ -163,6 +198,7 @@ cat /var/log/silentpanel-installer.log
 - **Port 3000 or 3001 in use**: check `ss -ltnp | grep -E '3000|3001'`.
 - **API unhealthy**: `journalctl -u silentpanel-api -n 100 --no-pager` and `sudo silentpanel repair`.
 - **Database errors**: check `DATABASE_URL` in `/opt/silentpanel/.env` and `systemctl status postgresql`.
-- **Cloudflare not verified**: run `cloudflared tunnel login`, then menu option 4 again.
+- **Cloudflare tunnel not verified**: run option 3 in `sudo silentpanel`, check the token and network, and confirm the tunnel is connected in the Cloudflare dashboard.
+- **cloudflared package repository fails**: the installer falls back to official Cloudflare release files. Read the reported error and check HTTPS access to `pkg.cloudflare.com` and `github.com`.
 
 More details are in `docs/`.

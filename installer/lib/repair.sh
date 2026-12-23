@@ -27,6 +27,7 @@ run_repair() {
   require_root
   ensure_supported_os
   detect_os
+  require_systemd || return 1
   local app_dir="${APP_DIR:-/opt/silentpanel}"
   APP_DIR="$app_dir"
   export APP_DIR
@@ -131,7 +132,7 @@ run_repair() {
   if [ "$conflict" -eq 0 ]; then repair_check "No port conflicts on 3000/3001" ok; else repair_check "Port 3000 or 3001 is used by another process" fail; fi
 
   echo ""
-  echo "  Cloudflare: binary=$([ "$(command_exists cloudflared && echo 1 || echo 0)" = 1 ] && echo installed || echo missing), auth=$(cloudflared_authenticated && echo authenticated || echo 'not authenticated'), tunnel=$([ "$(cloudflared_tunnel_configured && echo 1 || echo 0)" = 1 ] && echo configured || echo none), service=$(service_active cloudflared && echo active || echo inactive)"
+  echo "  Cloudflare: binary=$(cloudflared_installed && echo installed || echo missing), token=$(cloudflared_token_configured && echo stored || echo 'not stored'), service=$(service_status_label cloudflared), connection=$(cloudflared_connection_state)"
 
   if [ "$REPAIR_COUNT" -eq 0 ]; then
     ok "No problems detected."

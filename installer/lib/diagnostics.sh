@@ -30,10 +30,15 @@ show_requirements() {
   done
 
   echo ""
+  if ! systemd_running; then
+    echo "  Systemd          : not running (services cannot be checked or managed)"
+    warn "systemd is not running in this environment (for example a container without systemd)."
+    warn "Persistent services such as the API, web app and cloudflared cannot run here."
+  fi
   echo "  Relevant services:"
   local svc
   for svc in postgresql redis-server nginx silentpanel-api silentpanel-web silentagent cloudflared; do
-    printf "    %-18s %s\n" "$svc" "$(service_active "$svc" && echo active || echo inactive)"
+    printf "    %-18s %s\n" "$svc" "$(service_status_label "$svc")"
   done
 
   echo ""
@@ -58,8 +63,9 @@ show_requirements() {
 show_status() {
   section "SILENTPANEL status"
   local svc
+  printf "  %-20s %s\n" "systemd" "$(systemd_running && echo running || echo 'not running (service state unavailable)')"
   for svc in silentpanel-api silentpanel-web silentagent cloudflared nginx postgresql redis-server; do
-    printf "  %-20s %s\n" "$svc" "$(service_active "$svc" && echo active || echo inactive)"
+    printf "  %-20s %s\n" "$svc" "$(service_status_label "$svc")"
   done
 
   echo ""
@@ -92,11 +98,10 @@ show_status() {
   echo "  Web build      : $([ -f "$app_dir/apps/web/.next/BUILD_ID" ] && echo present || echo missing)"
   echo "  Prisma Client  : $(prisma_client_generated && echo generated || echo missing)"
   echo ""
-  local cf_bin="missing" cf_auth="not authenticated" cf_tun="none"
+  local cf_bin="missing" cf_token="not stored"
   cloudflared_installed && cf_bin="installed"
-  cloudflared_authenticated && cf_auth="authenticated"
-  cloudflared_tunnel_configured && cf_tun="configured"
-  echo "  Cloudflare     : binary=${cf_bin}, auth=${cf_auth}, tunnel=${cf_tun}"
+  cloudflared_token_configured && cf_token="stored"
+  echo "  Cloudflare     : binary=${cf_bin}, token=${cf_token}, service=$(service_status_label cloudflared), connection=$(cloudflared_connection_state)"
   echo ""
   echo "  Disk / Memory:"
   df -h / | tail -1
@@ -105,6 +110,10 @@ show_status() {
 
 show_logs() {
   local svc="${1:-silentpanel-api}"
+  if ! systemd_running; then
+    warn "systemd/journald is not running; service logs are unavailable."
+    return 1
+  fi
   journalctl -u "$svc" -n 100 --no-pager 2>/dev/null || warn "No logs found for ${svc}"
 }
 
