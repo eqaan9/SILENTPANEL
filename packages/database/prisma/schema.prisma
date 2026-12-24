@@ -86,8 +86,10 @@ model ApiKey {
 model Node {
   id            String   @id @default(cuid())
   name          String
+  description   String?
   location      String?
-  publicAddress String
+  connectionMode String  @default("outbound")
+  publicAddress  String?
   privateAddress String?
   agentVersion  String?
   status        NodeStatus @default(offline)
@@ -109,10 +111,12 @@ model Node {
 }
 
 enum NodeStatus {
+  pending
   online
   offline
   maintenance
   error
+  reconnecting
 }
 
 model NodeMetric {

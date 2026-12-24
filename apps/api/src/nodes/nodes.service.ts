@@ -8,6 +8,8 @@ export class NodesService {
 
   private effectiveStatus(node: any) {
     if (node.maintenance) return 'maintenance';
+    if (node.status === 'pending') return 'pending';
+    if (node.status === 'reconnecting') return 'reconnecting';
     if (node.lastHeartbeat && Date.now() - new Date(node.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS) return 'online';
     return node.status === 'error' ? 'error' : 'offline';
   }
@@ -28,7 +30,11 @@ export class NodesService {
       },
     });
     return nodes
-      .map((n) => ({ ...this.shape(n), latestMetric: n.nodeMetrics[0] ?? null, _count: n._count, nodeMetrics: undefined }))
+      .map((n) => {
+        const metric = n.nodeMetrics[0];
+        const latestMetric = metric ? { ...metric, networkRx: Number(metric.networkRx), networkTx: Number(metric.networkTx) } : null;
+        return { ...this.shape(n), latestMetric, _count: n._count, nodeMetrics: undefined };
+      })
       .filter((n) => (!filters.location || n.location === filters.location) && (!filters.status || n.status === filters.status));
   }
 
@@ -42,15 +48,31 @@ export class NodesService {
     return this.shape(node);
   }
 
-  async create(data: { name: string; publicAddress: string; location?: string }) {
-    if (!data.name || !data.publicAddress) throw new BadRequestException('Name and public address are required');
-    return this.shape(await prisma.node.create({ data: { ...data, status: 'offline' } }));
+  async create(data: any) {
+    if (!data?.name) throw new BadRequestException('Name is required');
+    const mode = data.connectionMode === 'direct' ? 'direct' : 'outbound';
+    if (mode === 'direct' && !data.publicAddress) throw new BadRequestException('Public address is required for direct nodes');
+    const node = await prisma.node.create({
+      data: {
+        name: data.name,
+        description: data.description,
+        location: data.location,
+        connectionMode: mode,
+        publicAddress: data.publicAddress || null,
+        privateAddress: data.privateAddress,
+        cpuCores: data.cpuCores ?? 0,
+        memoryMb: data.memoryMb ?? 0,
+        diskMb: data.diskMb ?? 0,
+        status: mode === 'outbound' ? 'pending' : 'offline',
+      },
+    });
+    return this.shape(node);
   }
 
   async update(id: string, input: any) {
     const node = await prisma.node.findUnique({ where: { id } });
     if (!node) throw new NotFoundException('Node not found');
-    const allowed = ['name', 'location', 'maintenance', 'publicAddress', 'privateAddress', 'agentVersion', 'cpuCores', 'memoryMb', 'diskMb'];
+    const allowed = ['name', 'description', 'location', 'connectionMode', 'maintenance', 'publicAddress', 'privateAddress', 'agentVersion', 'cpuCores', 'memoryMb', 'diskMb'];
     const data: any = {};
     for (const k of allowed) if (input?.[k] !== undefined) data[k] = input[k];
     const updated = await prisma.node.update({ where: { id }, data });

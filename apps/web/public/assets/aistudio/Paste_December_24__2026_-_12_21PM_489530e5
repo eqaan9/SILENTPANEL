@@ -1,0 +1,1199 @@
+# SILENTPANEL — COMPLETE PRODUCT TRANSFORMATION
+## Premium Minecraft Hosting Platform | Production-Ready Engineering & UI/UX Overhaul
+
+You are acting as a senior software architect, full-stack engineer, UI/UX designer, DevOps engineer, database architect, and QA engineer.
+
+Your task is to transform the existing SILENTPANEL project into a premium, production-ready Minecraft hosting management platform.
+
+This is NOT a landing-page redesign, NOT a dashboard mockup, NOT a prototype, and NOT a visual-only implementation.
+
+Every feature delivered must be connected to real backend functionality, persistent data, proper permissions, validation, error handling, and tests.
+
+The goal is to build a platform that combines the administrative organization of Pterodactyl/Pelican, Minecraft-focused workflows of Crafty Controller, and customization and management capabilities found in AMP, while establishing a completely original SILENTPANEL identity.
+
+---
+
+# 1. FIRST: AUDIT THE EXISTING PROJECT
+
+Before changing any code, thoroughly inspect the existing repository.
+
+The existing installation has already demonstrated:
+- Next.js web frontend.
+- NestJS API backend.
+- Nginx reverse proxy.
+- systemd services.
+- Cloudflare Tunnel support.
+- Existing login functionality.
+- Existing server, node, allocation, marketplace, backup, theme, domain, and AI-related API routes.
+
+These are observations from the current installation, NOT permission to assume that every feature is correctly implemented.
+
+Inspect:
+- Complete directory structure.
+- Frontend architecture and routing.
+- Backend modules, controllers, services, and DTOs.
+- Database schema and migrations.
+- Authentication and authorization.
+- Existing API contracts.
+- Node communication and server lifecycle implementation.
+- Docker integration, if present.
+- WebSocket infrastructure.
+- File manager implementation.
+- Marketplace integrations.
+- Existing AI implementation.
+- Installer and update scripts.
+- systemd services and Nginx configuration.
+- Existing tests and deployment procedures.
+
+Create a feature audit with these statuses:
+
+1. Fully implemented and tested.
+2. Implemented but incomplete or broken.
+3. UI exists but backend functionality is missing.
+4. Backend exists but UI is missing.
+5. Not implemented.
+
+Do not replace working functionality simply because you prefer a different implementation.
+
+Do not destroy existing users, servers, databases, configurations, or installation data.
+
+Preserve backward compatibility wherever possible.
+
+Do not rewrite the entire application without a documented technical reason.
+
+After the audit, establish an implementation plan and execute it. Do not stop after producing documentation.
+
+# 2. PRODUCT IDENTITY AND DESIGN DIRECTION
+
+Create a completely new visual identity for SILENTPANEL.
+
+The interface should feel like a premium Minecraft infrastructure platform rather than a generic HTML admin dashboard.
+
+Design direction:
+- Premium dark interface.
+- Deep charcoal backgrounds.
+- Carefully selected emerald, cyan, violet, and muted gold accents.
+- Minecraft-inspired environmental details.
+- Beautiful typography.
+- Consistent spacing and component sizing.
+- High-quality icons.
+- Subtle gradients.
+- Glass-like surfaces used selectively.
+- Beautiful empty states.
+- Smooth page transitions.
+- Professional loading and error states.
+- Excellent responsive layouts.
+
+Do not use excessive gradients, glowing borders, oversized cards, or random decorative elements.
+
+Create a proper design system:
+- Color tokens.
+- Typography scale.
+- Spacing scale.
+- Border and radius tokens.
+- Shadow system.
+- Button variants.
+- Input variants.
+- Modal system.
+- Dropdown system.
+- Tables.
+- Navigation components.
+- Toast notifications.
+- Confirmation dialogs.
+- Loading skeletons.
+- Empty states.
+- Error states.
+
+Use a high-quality readable font pairing suitable for a technical gaming platform.
+
+Create an original SILENTPANEL logo and consistent brand iconography. Do not use copyrighted Minecraft logos or copy another panel's branding.
+
+The logo must work in:
+- Login page.
+- Registration page.
+- Admin sidebar.
+- Player sidebar.
+- Browser favicon.
+- Loading screens.
+
+# 3. TWO COMPLETELY DIFFERENT USER EXPERIENCES
+
+SILENTPANEL must have two distinct interface environments.
+
+## A. ADMIN CONTROL PANEL
+
+Administrators need a professional infrastructure management interface.
+
+The admin dashboard should be clean, information-dense, easy to navigate, and inspired by the organizational clarity of Pterodactyl.
+
+Use a persistent sidebar with expandable navigation groups.
+
+### Admin navigation structure
+
+OVERVIEW
+- Dashboard
+- Activity Feed
+- System Health
+
+INFRASTRUCTURE
+- Nodes
+- Locations
+- Allocations
+- Node Monitoring
+- Network Configuration
+
+SERVER MANAGEMENT
+- All Servers
+- Create Server
+- Server Templates
+- Eggs / Configurations
+- Server Migration
+
+USERS & ACCESS
+- Users
+- Roles & Permissions
+- Subusers
+- Invitations
+- Audit Logs
+
+NETWORK & DOMAINS
+- Domains
+- DNS Records
+- Cloudflare
+- Tunnel Management
+- Reverse Proxy
+- SSL Status
+
+PLATFORM
+- Marketplace
+- Plugins
+- Themes
+- Backups
+- Scheduled Tasks
+
+SYSTEM
+- General Settings
+- Database
+- Storage
+- API & Integrations
+- AI Configuration
+- Email Configuration
+- Authentication
+- Logs
+- Maintenance
+
+Do not put all these features into one giant settings page.
+
+Each section must have dedicated pages, clear breadcrumbs, meaningful tabs, search, filters, and relevant actions.
+
+Only display sections that the current user has permission to access.
+
+### Admin dashboard
+
+Build a premium dashboard showing real data:
+
+- Total servers.
+- Running servers.
+- Offline servers.
+- Installing servers.
+- Total nodes.
+- Online nodes.
+- Node health.
+- Total users.
+- Resource utilization.
+- CPU usage.
+- Memory usage.
+- Disk usage.
+- Network traffic.
+- Recent activities.
+- Recent server events.
+- Recent errors.
+- Backup status.
+- Cloudflare tunnel status.
+
+All numbers and charts must come from real backend data.
+
+Never generate fake statistics to fill dashboard cards.
+
+Add time filters for historical monitoring where data collection supports it.
+
+# 4. NODE MANAGEMENT — COMPLETE IMPLEMENTATION
+
+Node management is one of the most important features.
+
+Create a professional node management interface.
+
+Node list should show:
+- Node name.
+- Location.
+- Public address.
+- Connection status.
+- Agent version.
+- CPU capacity and usage.
+- RAM capacity and usage.
+- Disk capacity and usage.
+- Number of hosted servers.
+- Last heartbeat.
+- Health status.
+
+Node details should contain separate tabs:
+
+1. Overview
+2. Servers
+3. Allocations
+4. Configuration
+5. Monitoring
+6. Network
+7. Logs
+8. Settings
+
+### Node creation wizard
+
+Create a guided multi-step wizard:
+
+Step 1: Identity
+- Node name.
+- Description.
+- Location.
+- Tags.
+
+Step 2: Connection
+- Public hostname or IP.
+- Agent communication address.
+- Required connection configuration.
+- TLS configuration.
+- Connection test.
+
+Step 3: Resources
+- CPU capacity.
+- RAM capacity.
+- Disk capacity.
+- Resource reservations.
+- Over-allocation policy.
+
+Step 4: Networking
+- Bind address.
+- Allocation configuration.
+- SFTP configuration, if supported.
+- Firewall requirements.
+- Port availability checks.
+
+Step 5: Installation
+- Generate node configuration.
+- Generate a short-lived, securely scoped deployment credential.
+- Show installation instructions.
+- Verify node connectivity.
+- Verify agent version.
+- Verify Docker availability if Docker is part of the architecture.
+
+A node must not show as connected simply because its database record exists.
+
+Use actual heartbeat and connectivity checks.
+
+### Node health
+
+Implement:
+- Heartbeat monitoring.
+- Last-seen tracking.
+- Agent version checks.
+- Resource reporting.
+- Connection failure detection.
+- Clear diagnostics.
+- Node maintenance mode.
+- Graceful offline handling.
+
+Never expose node credentials or deployment secrets in normal frontend responses.
+
+# 5. ALLOCATION MANAGEMENT
+
+Create a dedicated Allocations management interface.
+
+An allocation represents an address and port that a server can use.
+
+Features:
+- Create individual allocations.
+- Create port ranges.
+- Bulk allocation creation.
+- IPv4 support.
+- IPv6 support where the node architecture supports it.
+- Allocation aliases.
+- Primary allocation assignment.
+- Usage status.
+- Assigned server information.
+- Conflict detection.
+- Port availability checks.
+- Unassigned allocation filters.
+- Bulk deletion of eligible unused allocations.
+
+Never assign the same address and port combination to two incompatible servers.
+
+Do not silently delete allocations currently used by running servers.
+
+During server creation, make primary allocation selection easy.
+
+Show available allocations based on the selected node and actual port availability.
+
+# 6. SERVER CREATION WIZARD
+
+Build a professional server creation experience.
+
+Use a guided multi-step interface.
+
+Step 1 — Owner
+- Select an existing user.
+- Create a user if authorized.
+- Assign server ownership.
+
+Step 2 — Server Identity
+- Server name.
+- Description.
+- Server identifier.
+- Tags.
+
+Step 3 — Game Configuration
+- Minecraft Java.
+- Minecraft Bedrock, if supported.
+- Vanilla.
+- Paper.
+- Purpur.
+- Spigot.
+- Fabric.
+- Forge.
+- NeoForge.
+- Proxy software where supported.
+- Custom server configuration.
+
+Only show server types actually supported by the installed server engine and available templates.
+
+Step 4 — Node & Allocation
+- Select a node.
+- Show node health and available capacity.
+- Select primary allocation.
+- Select additional allocations if supported.
+- Detect port conflicts.
+
+Step 5 — Version & Startup
+- Minecraft version.
+- Java runtime.
+- Server software version.
+- Startup command.
+- Server variables.
+- Installation script configuration.
+
+Step 6 — Resource Limits
+- CPU limits.
+- Memory limits.
+- Disk limits.
+- Swap configuration where supported.
+- I/O limits where supported.
+- Backup policy.
+
+Show available capacity and warn about resource overcommitment.
+
+Step 7 — Review & Create
+- Show a complete configuration summary.
+- Validate all fields.
+- Create the actual server.
+- Track installation progress.
+- Display real installation errors.
+- Allow the administrator to open the new server after installation.
+
+Do not create a server record and pretend the server is installed.
+
+The actual node agent must confirm the operation.
+
+# 7. PLAYER SERVER EXPERIENCE — MINECRAFT ENVIRONMENT
+
+This is the most visually important part of SILENTPANEL.
+
+When a user opens one of their servers, the entire interface should transition into a Minecraft-inspired server management environment.
+
+This environment must be visually different from the admin dashboard.
+
+### Visual experience
+
+Create:
+- Beautiful Minecraft-inspired background artwork.
+- Subtle pixel-inspired environmental patterns.
+- Animated landscape elements.
+- Atmospheric particles.
+- Gentle parallax effects.
+- Minecraft-inspired status indicators.
+- Animated server status.
+- Smooth tab transitions.
+- Beautiful contextual loading states.
+- Carefully designed server cards.
+
+Use original artwork and procedural CSS/SVG effects where practical.
+
+Do not use huge animated backgrounds that waste CPU, RAM, or battery.
+
+Provide:
+- Reduced-motion support.
+- Animation quality settings.
+- Low-performance mode.
+- Mobile fallback.
+- Normal accessible cursor fallback.
+
+### Custom cursor
+
+On desktop, optionally implement a custom Minecraft-inspired sword cursor.
+
+Requirements:
+- Properly sized cursor.
+- Smooth but lightweight movement.
+- No cursor lag.
+- Correct pointer behavior.
+- Normal text cursor in text fields.
+- Normal accessibility behavior.
+- User-controlled toggle.
+- Automatic fallback when custom cursor is unsupported.
+
+Treat this as a visual theme, not a replacement for normal interaction behavior.
+
+### Server header
+
+Display:
+- Server icon.
+- Server name.
+- Server address.
+- Minecraft edition.
+- Version.
+- Online/offline status.
+- Player count where available.
+- Node.
+- Resource utilization.
+
+Provide clearly visible:
+- Start.
+- Stop.
+- Restart.
+- Kill, only with appropriate authorization and confirmation.
+
+Power controls must call real backend actions and report their actual outcomes.
+
+# 8. SERVER CONSOLE
+
+Build a high-quality live console.
+
+Requirements:
+- Real-time output.
+- WebSocket streaming.
+- Command input.
+- Command history.
+- Auto-scroll.
+- Pause scrolling.
+- Search logs.
+- Clear visual log levels.
+- Copy output.
+- Download logs.
+- Timestamp display.
+- Connection status.
+- Reconnection handling.
+- Large log handling without freezing the browser.
+
+Add useful command suggestions for Minecraft.
+
+Include permission checks before sending commands.
+
+Do not simulate console output.
+
+Do not report a successful command until the node confirms its result.
+
+# 9. FILE MANAGER
+
+Build a premium file manager.
+
+Features:
+- Folder navigation.
+- Breadcrumbs.
+- File search.
+- File type icons.
+- File size.
+- Last modified time.
+- Upload.
+- Download.
+- Rename.
+- Move.
+- Copy.
+- Delete.
+- Create file.
+- Create folder.
+- Multi-select.
+- Bulk actions.
+- Drag and drop.
+- Progress indicators.
+- Upload cancellation.
+- File editor.
+- Save changes.
+- Conflict detection.
+- Large-file handling.
+
+Provide syntax highlighting for:
+- JSON.
+- YAML.
+- Properties.
+- JavaScript.
+- Java.
+- TOML.
+- Markdown.
+- Shell scripts.
+
+Add a split-view editor where appropriate.
+
+Support file operations through the real node file API.
+
+Implement path validation and prevent directory traversal.
+
+Enforce server ownership and permissions for every operation.
+
+Do not expose arbitrary host filesystem access.
+
+# 10. MINECRAFT MARKETPLACE
+
+Build a proper Minecraft marketplace.
+
+Create separate categories:
+- Plugins.
+- Mods.
+- Modpacks.
+- Server software.
+- Resource packs where applicable.
+- Server templates.
+
+Support integrations with suitable providers such as Modrinth and CurseForge, subject to their current API availability and terms.
+
+Features:
+- Search.
+- Categories.
+- Filters.
+- Version compatibility.
+- Loader compatibility.
+- Project details.
+- Author information.
+- Download statistics where available.
+- Version history.
+- Installation progress.
+- Installed items.
+- Update availability.
+- Uninstall.
+- Dependency checks.
+
+Before installing anything:
+- Verify server type.
+- Verify Minecraft version compatibility.
+- Verify mod loader compatibility.
+- Verify dependencies.
+- Validate downloaded artifact.
+- Prevent duplicate installation where possible.
+
+Never show fake marketplace projects or fake download counts.
+
+If a provider is unavailable, clearly explain that instead of displaying fabricated results.
+
+### Plugin installation
+
+A user should be able to:
+1. Search a plugin.
+2. Open its details.
+3. Choose a compatible version.
+4. Install it.
+5. See actual installation progress.
+6. Restart the server when required.
+7. Verify that the plugin exists in the server's plugin directory.
+
+### Mod installation
+
+Provide the same workflow, with additional loader and dependency checks.
+
+Do not claim an installation succeeded until the file is actually present and verified.
+
+# 11. AI MINECRAFT SERVER ASSISTANT
+
+Create an AI assistant integrated into each server's management environment.
+
+It should understand the current server context through authorized backend tools.
+
+Capabilities:
+- Explain server errors.
+- Analyze crash logs.
+- Explain startup failures.
+- Help diagnose performance issues.
+- Explain configuration files.
+- Recommend compatible plugins.
+- Explain mod conflicts.
+- Help configure server properties.
+- Suggest optimization settings.
+- Summarize player activity where available.
+- Explain resource usage.
+- Assist with backup and restore workflows.
+
+The AI assistant must use a provider abstraction.
+
+Support:
+- Gemini.
+- OpenAI-compatible providers.
+- Custom provider configuration where technically compatible.
+
+Allow users to configure their own API key if the existing product model supports per-user keys.
+
+Requirements:
+- Secure secret storage.
+- Never expose API keys in frontend responses.
+- Never print API keys in logs.
+- Model selection.
+- Provider validation.
+- Usage and error reporting.
+- Configurable context limits.
+
+### AI tool execution
+
+The AI may inspect authorized server information.
+
+For operations that change server files, configuration, plugins, permissions, or server state:
+- Explain the proposed action.
+- Show the exact changes.
+- Request user confirmation.
+- Check permissions.
+- Execute through the backend.
+- Verify the result.
+- Report success or failure.
+
+Never let an AI-generated command bypass authorization.
+
+Never give the AI unrestricted host shell access.
+
+# 12. SERVER SETTINGS
+
+Do not place all settings into one page.
+
+Create separate sections:
+
+GENERAL
+- Server name.
+- Description.
+- Server owner.
+- Startup configuration.
+
+RESOURCES
+- CPU.
+- Memory.
+- Disk.
+- Resource usage history.
+
+NETWORK
+- Primary allocation.
+- Additional allocations.
+- Server address.
+- Port information.
+
+MINECRAFT
+- server.properties editor.
+- Difficulty.
+- Gamemode.
+- Max players.
+- View distance.
+- Simulation distance.
+- Online mode.
+- Whitelist.
+- MOTD.
+
+PLAYERS
+- Online players.
+- Operators.
+- Whitelist.
+- Banned players.
+- Player management.
+
+STARTUP
+- Java runtime.
+- Startup command.
+- Environment variables.
+- Server software.
+
+BACKUPS
+- Backup history.
+- Create backup.
+- Restore backup.
+- Retention policy.
+- Scheduled backups.
+
+SCHEDULES
+- Automatic restart.
+- Backup schedule.
+- Custom commands.
+- Scheduled maintenance.
+
+SUBUSERS
+- Invite users.
+- Assign permissions.
+- Revoke access.
+
+ACTIVITY
+- Server events.
+- User actions.
+- Important changes.
+
+Every setting must be connected to a real backend operation.
+
+# 13. BACKUP AND RESTORE
+
+Implement actual backups.
+
+Features:
+- Manual backup.
+- Scheduled backup.
+- Backup progress.
+- Backup history.
+- Backup size.
+- Backup status.
+- Retention policy.
+- Delete backup.
+- Restore backup.
+- Restore confirmation.
+- Storage configuration.
+- Backup verification.
+
+Support local storage first.
+
+Design an adapter architecture for future S3-compatible storage.
+
+Use safe backup procedures that protect world data.
+
+Do not claim a backup is successful until its archive and metadata have been verified.
+
+Never overwrite existing world data without an explicit restore confirmation.
+
+# 14. MONITORING AND ANALYTICS
+
+Build real infrastructure monitoring.
+
+Node metrics:
+- CPU usage.
+- RAM usage.
+- Disk usage.
+- Network traffic.
+- Node uptime.
+- Agent heartbeat.
+- Docker/container health where applicable.
+
+Server metrics:
+- CPU consumption.
+- Memory consumption.
+- Disk usage.
+- Network traffic.
+- Server uptime.
+- Player count.
+- TPS where available.
+- MSPT where available.
+- Java process status.
+- Recent crashes.
+
+Create:
+- Live charts.
+- Historical charts.
+- Time-range selectors.
+- Alerts.
+- Warning thresholds.
+- Monitoring overview.
+
+Use real collected metrics.
+
+Do not invent TPS, player count, or CPU values.
+
+If a metric is unavailable, display N/A and explain why.
+
+Keep monitoring lightweight and configurable.
+
+# 15. CLOUDFLARE AND DOMAIN MANAGEMENT
+
+Create a dedicated Cloudflare management area.
+
+Separate:
+- Account connection.
+- Tunnel management.
+- Public hostnames.
+- DNS records.
+- Domain verification.
+- Route status.
+- Connection health.
+- SSL/origin configuration.
+
+Features:
+- Connect an existing tunnel.
+- Validate tunnel connectivity.
+- Add and remove routes where API permissions allow.
+- Manage supported DNS records.
+- Verify DNS.
+- Display route health.
+- Display tunnel status.
+- Diagnose common routing errors.
+
+Use least-privilege API permissions.
+
+Never store or expose Cloudflare secrets in frontend responses.
+
+A tunnel token alone must not be treated as permission to edit DNS.
+
+Clearly distinguish tunnel connectivity from public hostname routing.
+
+# 16. LOGIN AND REGISTRATION
+
+Completely redesign authentication.
+
+Create:
+- Premium login page.
+- Registration page.
+- Password reset page.
+- Email verification where configured.
+- Account recovery.
+- Optional two-factor authentication.
+- Session management.
+
+Visual direction:
+- Original SILENTPANEL artwork.
+- Subtle animated Minecraft-inspired environment.
+- Beautiful logo.
+- Professional typography.
+- Excellent form layout.
+- Responsive behavior.
+- Accessible validation messages.
+
+Registration must be controlled by an administrator.
+
+Support disabling public registration.
+
+Do not create a fake registration form that cannot actually create accounts.
+
+Use secure password hashing, safe sessions, rate limiting, and appropriate CSRF protections for the actual authentication architecture.
+
+# 17. THEMES AND CUSTOMIZATION
+
+Create a real theme system.
+
+Include multiple original themes, for example:
+- Obsidian.
+- Emerald.
+- Nether.
+- Ender.
+- Diamond.
+- Frost.
+- Classic Minimal.
+
+Allow users to:
+- Select themes.
+- Configure accent colors.
+- Adjust background effects.
+- Enable or disable animations.
+- Select compact or comfortable layout.
+- Toggle custom cursor.
+- Select reduced-motion mode.
+
+Persist preferences in the backend.
+
+Theme changes must update the actual application consistently.
+
+Do not create theme cards that only change their preview.
+
+# 18. USER, ROLE AND PERMISSION MANAGEMENT
+
+Build granular role-based permissions.
+
+Examples:
+- Full administrator.
+- Infrastructure administrator.
+- Server administrator.
+- Support staff.
+- Server owner.
+- Server moderator.
+- Read-only user.
+
+Permissions should be granular:
+- View server.
+- Start server.
+- Stop server.
+- Restart server.
+- View console.
+- Send console commands.
+- Manage files.
+- Install plugins.
+- Install mods.
+- Manage backups.
+- Restore backups.
+- Manage users.
+- Manage allocations.
+- Manage nodes.
+- Manage domains.
+
+Enforce authorization in the backend, not just by hiding frontend buttons.
+
+Create audit logs for important administrative actions.
+
+# 19. PERFORMANCE AND RESPONSIVENESS
+
+The interface must remain fast.
+
+Requirements:
+- Avoid unnecessary frontend rerenders.
+- Lazy-load expensive modules.
+- Virtualize long console logs and file lists.
+- Avoid polling too frequently.
+- Prefer WebSockets for real-time updates where appropriate.
+- Cache safe read-only data.
+- Handle reconnects.
+- Avoid oversized animation assets.
+- Optimize image formats and loading.
+- Avoid loading every admin module on every page.
+
+Support:
+- Desktop.
+- Laptop.
+- Tablet.
+- Mobile.
+
+Mobile should have a carefully adapted layout, not a squeezed desktop sidebar.
+
+The interface must remain usable when animations are disabled.
+
+# 20. TECHNICAL ARCHITECTURE
+
+Preserve the existing working stack unless the audit identifies a compelling reason to change it.
+
+The current project uses Next.js and NestJS according to its installed services. Verify actual versions and implementation before making decisions.
+
+Establish clear boundaries:
+
+Frontend:
+- Reusable design system.
+- Feature-based modules.
+- Typed API client.
+- Shared state where appropriate.
+- Permission-aware navigation.
+- Consistent loading and error handling.
+
+Backend:
+- Modular NestJS architecture if confirmed by the repository.
+- DTO validation.
+- Service-layer business logic.
+- Authorization guards.
+- Database transactions where necessary.
+- Structured logging.
+- Background jobs for long-running operations.
+- WebSocket gateway for live updates.
+
+Infrastructure:
+- A reliable node agent or compatible execution service.
+- Isolated server workloads.
+- Resource enforcement.
+- Secure file operations.
+- Server lifecycle management.
+- Health monitoring.
+
+If Docker is used, each hosted server must be isolated with properly enforced resource limits.
+
+Do not execute untrusted server commands as the panel's privileged host user.
+
+Do not expose the host filesystem or unrestricted Docker access through the public API.
+
+Do not implement a fake node agent just to make the dashboard appear functional.
+
+Use database migrations rather than destructive schema replacement.
+
+Create API contracts and tests for important integrations.
+
+# 21. REAL FUNCTIONALITY — NON-NEGOTIABLE RULES
+
+The following are prohibited:
+
+- Fake buttons.
+- Fake charts.
+- Hardcoded dashboard statistics.
+- Fake server statuses.
+- Fake node health.
+- Fake installation progress.
+- Placeholder marketplace projects.
+- Simulated console output.
+- Static file-manager interfaces.
+- Theme previews that do not change the actual theme.
+- AI chat interfaces that are not connected to a real provider.
+- Actions that show success without backend confirmation.
+- Empty pages disguised as completed features.
+
+Every implemented feature must have:
+1. A real frontend workflow.
+2. A real API operation.
+3. Backend validation.
+4. Authorization.
+5. Persistent storage when appropriate.
+6. Error handling.
+7. Loading and success states.
+8. Tests.
+9. Documentation.
+
+If a feature depends on a missing external service, clearly identify the dependency and provide a working setup workflow.
+
+Never label an incomplete feature as production-ready.
+
+# 22. TESTING AND QUALITY ASSURANCE
+
+Build a real testing strategy.
+
+Unit tests:
+- Business logic.
+- Permissions.
+- Resource calculations.
+- Allocation conflict detection.
+- Validation.
+- Theme persistence.
+
+Integration tests:
+- Authentication.
+- Server creation.
+- Node connection.
+- Allocation assignment.
+- Server lifecycle.
+- Console communication.
+- File operations.
+- Backup and restore.
+- Marketplace installation.
+- AI provider configuration.
+
+End-to-end tests:
+- Admin login.
+- Create a user.
+- Configure a node.
+- Add allocations.
+- Create a Minecraft server.
+- Install a server software version.
+- Start the server.
+- View the live console.
+- Open and edit a configuration file.
+- Install a compatible plugin.
+- Create a backup.
+- Restore a backup in a controlled test environment.
+- Stop and restart the server.
+- Verify user permissions.
+- Change themes.
+- Test registration controls.
+
+Test failure conditions as well as successful workflows.
+
+Test the actual deployed application behind Nginx and Cloudflare.
+
+# 23. INSTALLER AND UPDATER
+
+The existing one-command installation experience must continue working.
+
+Preserve:
+- Ubuntu support.
+- Dependency checks.
+- Database setup.
+- Nginx configuration.
+- systemd services.
+- Cloudflare Tunnel integration.
+- Panel configuration.
+- Service health checks.
+- Update functionality.
+- Repair functionality.
+- Uninstall functionality.
+
+Ensure installer changes are backward-compatible where practical.
+
+Do not overwrite user configuration or destroy data during updates.
+
+Add a proper pre-update backup and migration process.
+
+The installer must verify that the frontend, API, database, and required services are healthy.
+
+# 24. IMPLEMENTATION PHASES
+
+Execute the work in the following order.
+
+PHASE 0 — Repository audit and architecture report.
+
+PHASE 1 — Design system, brand identity, typography, navigation, login and registration.
+
+PHASE 2 — Admin dashboard and properly organized administration pages.
+
+PHASE 3 — Nodes, locations, allocations, and node connectivity.
+
+PHASE 4 — Server creation wizard and actual server lifecycle integration.
+
+PHASE 5 — Minecraft player experience, live console and file manager.
+
+PHASE 6 — Marketplace and real plugin/mod installation.
+
+PHASE 7 — Backups, schedules, player management and server settings.
+
+PHASE 8 — Monitoring, analytics, Cloudflare and domain management.
+
+PHASE 9 — AI assistant and secure provider integrations.
+
+PHASE 10 — Themes, customization, responsive polish and performance.
+
+PHASE 11 — Full integration tests, production fixes, installer and updater validation.
+
+At the end of every phase:
+- Run relevant tests.
+- Fix failures.
+- Verify real functionality.
+- Update technical documentation.
+- Record completed features.
+- Record remaining limitations.
+- Do not mark incomplete features as completed.
+
+Do not try to implement all modules as disconnected mockups in a single giant frontend pass.
+
+Build complete vertical slices: UI + API + database + infrastructure integration + tests.
+
+# 25. FINAL ACCEPTANCE CRITERIA
+
+SILENTPANEL is ready only when:
+
+- Admin navigation is organized and intuitive.
+- Player and admin environments are visually distinct.
+- Authentication works.
+- Roles and permissions work.
+- Nodes can actually connect.
+- Allocations can actually be created and assigned.
+- Minecraft servers can actually be created.
+- Server installation works.
+- Start, stop and restart work.
+- Console streams actual logs.
+- Commands reach the correct server.
+- File operations work safely.
+- Plugin and mod installation works with real providers.
+- Backups can be created and restored.
+- Monitoring uses real metrics.
+- Cloudflare management works within configured permissions.
+- Themes persist and actually change the UI.
+- AI features use real providers and authorized tools.
+- The application works on desktop and mobile.
+- Installer, update and repair workflows remain functional.
+- No visible feature is falsely represented as complete.
+
+# 26. YOUR FIRST RESPONSE AND WORKFLOW
+
+Start by auditing the existing repository.
+
+First report:
+1. Existing architecture.
+2. Existing working features.
+3. Broken or incomplete features.
+4. Missing infrastructure components.
+5. Database and API issues.
+6. Proposed architecture changes.
+7. Phase-by-phase implementation plan.
+8. Risks and dependencies.
+
+Then begin implementation, starting with Phase 0 and Phase 1.
+
+Do not just give me a design proposal and stop.
+
+Do not delete or rebuild working systems without justification.
+
+Do not ask me to manually invent technical architecture that you can determine by inspecting the repository.
+
+Make sensible engineering decisions, document them, and build a genuinely functional SILENTPANEL.
+
+**The final result must feel like a premium Minecraft hosting product, not a generic admin template with a Minecraft background.**

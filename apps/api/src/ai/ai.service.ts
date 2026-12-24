@@ -85,13 +85,18 @@ export class AiService {
     ].join('\n');
   }
 
-  async chat(message: string, serverId?: string, userId?: string): Promise<{ reply: string; provider: string; model: string }> {
+  async chat(message: string, serverId?: string, userId?: string, override?: { provider?: string; model?: string; baseUrl?: string; apiKey?: string }): Promise<{ reply: string; provider: string; model: string }> {
     if (!message?.trim()) throw new BadRequestException('Message required');
     if (message.length > 4000) throw new BadRequestException('Message is too long');
-    const cfg = await this.config();
-    const key = this.apiKey(cfg.provider);
+    const baseCfg = await this.config();
+    const cfg: AiConfig = {
+      provider: (override?.provider || baseCfg.provider).toLowerCase(),
+      model: override?.model || baseCfg.model,
+      baseUrl: override?.baseUrl || baseCfg.baseUrl,
+    };
+    const key = override?.apiKey || this.apiKey(cfg.provider);
     if (!key) {
-      throw new ServiceUnavailableException(`AI is not configured. Set ${this.envKeyName(cfg.provider)} on the API server (provider: ${cfg.provider}).`);
+      throw new ServiceUnavailableException(`AI is not configured. Provide an API key or set ${this.envKeyName(cfg.provider)} on the API server (provider: ${cfg.provider}).`);
     }
     const context = await this.contextFor(serverId, userId);
     const system = [

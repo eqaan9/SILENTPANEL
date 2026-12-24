@@ -14,7 +14,12 @@ export class AiController {
   }
 
   @Post('chat')
-  chat(@Req() req: any, @Body() body: ChatDto & { serverId?: string }) {
-    return this.svc.chat(body.message, body.serverId, req.user.sub);
+  chat(@Req() req: any, @Body() body: ChatDto) {
+    return this.svc.chat(body.message, body.serverId, req.user.sub, {
+      provider: body.provider,
+      model: body.model,
+      baseUrl: body.baseUrl,
+      apiKey: body.apiKey,
+    });
   }
 }

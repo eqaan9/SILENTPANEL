@@ -1,0 +1,309 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ================================================================
+   SILENTPANEL DESIGN SYSTEM — 7 REAL LIVE THEMES
+   Switch dynamically via document.documentElement.dataset.theme
+   ================================================================ */
+
+:root,
+[data-theme="obsidian"] {
+  --sp-bg: #090b0f;
+  --sp-bg-elevated: #0f1218;
+  --sp-surface: #131720;
+  --sp-surface-hover: #191f2b;
+  --sp-surface-active: #1e2533;
+  --sp-border: rgba(255, 255, 255, 0.08);
+  --sp-border-strong: rgba(255, 255, 255, 0.15);
+  --sp-text: #eef1f5;
+  --sp-text-muted: #9aa3b2;
+  --sp-text-subtle: #697386;
+  --sp-accent: #10b981;
+  --sp-accent-hover: #059669;
+  --sp-accent-soft: rgba(16, 185, 129, 0.13);
+  --sp-accent-fg: #04130d;
+  --sp-secondary: #22d3ee;
+  --sp-secondary-soft: rgba(34, 211, 238, 0.12);
+  --sp-danger: #ef4444;
+  --sp-danger-soft: rgba(239, 68, 68, 0.12);
+  --sp-warning: #f59e0b;
+  --sp-warning-soft: rgba(245, 158, 11, 0.12);
+  --sp-console-bg: #07090d;
+  --sp-font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --sp-font-sans: "DM Sans", system-ui, sans-serif;
+  --sp-font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+[data-theme="emerald"] {
+  --sp-bg: #07100c;
+  --sp-bg-elevated: #0c1712;
+  --sp-surface: #101f18;
+  --sp-surface-hover: #152920;
+  --sp-surface-active: #1b3328;
+  --sp-border: rgba(110, 231, 183, 0.10);
+  --sp-border-strong: rgba(110, 231, 183, 0.22);
+  --sp-text: #ecf7f1;
+  --sp-text-muted: #97b5a6;
+  --sp-text-subtle: #618071;
+  --sp-accent: #34d399;
+  --sp-accent-hover: #10b981;
+  --sp-accent-soft: rgba(52, 211, 153, 0.15);
+  --sp-accent-fg: #04150e;
+  --sp-secondary: #a3e635;
+  --sp-secondary-soft: rgba(163, 230, 53, 0.12);
+  --sp-console-bg: #050b08;
+}
+
+[data-theme="nether"] {
+  --sp-bg: #100908;
+  --sp-bg-elevated: #170e0c;
+  --sp-surface: #1e1310;
+  --sp-surface-hover: #281915;
+  --sp-surface-active: #32201b;
+  --sp-border: rgba(251, 146, 60, 0.11);
+  --sp-border-strong: rgba(251, 146, 60, 0.24);
+  --sp-text: #f7eee9;
+  --sp-text-muted: #bca399;
+  --sp-text-subtle: #856b61;
+  --sp-accent: #f97316;
+  --sp-accent-hover: #ea580c;
+  --sp-accent-soft: rgba(249, 115, 22, 0.15);
+  --sp-accent-fg: #180902;
+  --sp-secondary: #eab308;
+  --sp-secondary-soft: rgba(234, 179, 8, 0.13);
+  --sp-console-bg: #0b0605;
+}
+
+[data-theme="ender"] {
+  --sp-bg: #0b0812;
+  --sp-bg-elevated: #120d1c;
+  --sp-surface: #171124;
+  --sp-surface-hover: #201831;
+  --sp-surface-active: #291f3e;
+  --sp-border: rgba(167, 139, 250, 0.12);
+  --sp-border-strong: rgba(167, 139, 250, 0.25);
+  --sp-text: #f2eefc;
+  --sp-text-muted: #a79bc4;
+  --sp-text-subtle: #70638f;
+  --sp-accent: #8b5cf6;
+  --sp-accent-hover: #7c3aed;
+  --sp-accent-soft: rgba(139, 92, 246, 0.16);
+  --sp-accent-fg: #faf8ff;
+  --sp-secondary: #22d3ee;
+  --sp-secondary-soft: rgba(34, 211, 238, 0.13);
+  --sp-console-bg: #07050c;
+}
+
+[data-theme="diamond"] {
+  --sp-bg: #070d12;
+  --sp-bg-elevated: #0c141c;
+  --sp-surface: #101b26;
+  --sp-surface-hover: #162432;
+  --sp-surface-active: #1c2e3f;
+  --sp-border: rgba(56, 189, 248, 0.11);
+  --sp-border-strong: rgba(56, 189, 248, 0.24);
+  --sp-text: #ebf5fc;
+  --sp-text-muted: #93acc2;
+  --sp-text-subtle: #5f788f;
+  --sp-accent: #06b6d4;
+  --sp-accent-hover: #0891b2;
+  --sp-accent-soft: rgba(6, 182, 212, 0.15);
+  --sp-accent-fg: #031317;
+  --sp-secondary: #60a5fa;
+  --sp-secondary-soft: rgba(96, 165, 250, 0.13);
+  --sp-console-bg: #05090d;
+}
+
+[data-theme="frost"] {
+  --sp-bg: #f4f6f9;
+  --sp-bg-elevated: #ffffff;
+  --sp-surface: #ffffff;
+  --sp-surface-hover: #f0f3f7;
+  --sp-surface-active: #e6ebf2;
+  --sp-border: rgba(15, 23, 42, 0.09);
+  --sp-border-strong: rgba(15, 23, 42, 0.18);
+  --sp-text: #0f172a;
+  --sp-text-muted: #475569;
+  --sp-text-subtle: #64748b;
+  --sp-accent: #0284c7;
+  --sp-accent-hover: #0369a1;
+  --sp-accent-soft: rgba(2, 132, 199, 0.10);
+  --sp-accent-fg: #f8fafc;
+  --sp-secondary: #059669;
+  --sp-secondary-soft: rgba(5, 150, 105, 0.10);
+  --sp-danger: #dc2626;
+  --sp-danger-soft: rgba(220, 38, 38, 0.09);
+  --sp-warning: #d97706;
+  --sp-warning-soft: rgba(217, 119, 6, 0.10);
+  --sp-console-bg: #0d1117;
+}
+
+[data-theme="minimal"] {
+  --sp-bg: #111113;
+  --sp-bg-elevated: #17171a;
+  --sp-surface: #1c1c20;
+  --sp-surface-hover: #242429;
+  --sp-surface-active: #2c2c33;
+  --sp-border: rgba(255, 255, 255, 0.09);
+  --sp-border-strong: rgba(255, 255, 255, 0.17);
+  --sp-text: #f4f4f5;
+  --sp-text-muted: #a1a1aa;
+  --sp-text-subtle: #71717a;
+  --sp-accent: #d4a843;
+  --sp-accent-hover: #c09636;
+  --sp-accent-soft: rgba(212, 168, 67, 0.14);
+  --sp-accent-fg: #141004;
+  --sp-secondary: #a1a1aa;
+  --sp-secondary-soft: rgba(161, 161, 170, 0.12);
+  --sp-console-bg: #0a0a0c;
+}
+
+/* Base layer resets & typographic pairings */
+html {
+  font-family: var(--sp-font-sans);
+  background-color: var(--sp-bg);
+  color: var(--sp-text);
+  color-scheme: dark;
+}
+
+html[data-theme="frost"] {
+  color-scheme: light;
+}
+
+body {
+  background-color: var(--sp-bg);
+  color: var(--sp-text);
+  font-family: var(--sp-font-sans);
+  overflow-x: hidden;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--sp-font-display);
+}
+
+code, pre, .font-mono {
+  font-family: var(--sp-font-mono);
+}
+
+/* Density control */
+[data-density="compact"] {
+  --sp-row-py: 0.45rem;
+  --sp-card-pad: 0.9rem;
+}
+[data-density="comfortable"] {
+  --sp-row-py: 0.7rem;
+  --sp-card-pad: 1.25rem;
+}
+
+/* Subtle voxel pixel grid surface pattern (used very sparingly) */
+.sp-voxel-grid {
+  background-image:
+    linear-gradient(to right, var(--sp-border) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--sp-border) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Custom Minecraft-inspired sword cursor (opt-in toggle) */
+html[data-cursor="sword"] body,
+html[data-cursor="sword"] button,
+html[data-cursor="sword"] a {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 24 24'%3E%3Cg transform='rotate(-12 12 12)'%3E%3Cpolygon points='3,3 9,5 17,13 13,17 5,9' fill='%2322d3ee' stroke='%23082f49' stroke-width='1.5' stroke-linejoin='miter'/%3E%3Cline x1='5' y1='5' x2='14' y2='14' stroke='%23a5f3fc' stroke-width='1.2'/%3E%3Crect x='11' y='14' width='8' height='2.4' rx='0.6' transform='rotate(-45 15 15.2)' fill='%23d97706' stroke='%23451a03' stroke-width='1'/%3E%3Crect x='15.5' y='15.5' width='5' height='2.5' rx='0.5' transform='rotate(45 18 16.7)' fill='%2378350f' stroke='%23291003' stroke-width='1'/%3E%3C/g%3E%3C/svg%3E") 3 3, auto;
+}
+html[data-cursor="sword"] input,
+html[data-cursor="sword"] textarea,
+html[data-cursor="sword"] [contenteditable="true"] {
+  cursor: text;
+}
+
+/* Subtle atmospheric floating motes (compositor-only, respects reduced motion) */
+@keyframes sp-float {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.45;
+  }
+  80% {
+    opacity: 0.25;
+  }
+  100% {
+    transform: translate3d(18px, -84px, 0) scale(0.75);
+    opacity: 0;
+  }
+}
+
+.sp-mote {
+  animation: sp-float var(--dur, 12s) ease-in-out var(--delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-mote {
+    animation: none !important;
+    display: none;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+html[data-motion="reduced"] .sp-mote {
+  animation: none !important;
+  display: none;
+}
+
+html[data-motion="reduced"] * {
+  transition-duration: 0.01ms !important;
+}
+
+/* Crisp thin scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--sp-border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--sp-text-subtle);
+}
+
+/* Subtle entrance transition for tab/view changes */
+@keyframes sp-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sp-enter {
+  animation: sp-fade-up 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sp-surface {
+  background-color: var(--sp-surface);
+  border: 1px solid var(--sp-border);
+}
+
+.sp-elevated {
+  background-color: var(--sp-bg-elevated);
+  border: 1px solid var(--sp-border);
+}
+
+.sp-glass {
+  background-color: color-mix(in srgb, var(--sp-surface) 82%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--sp-border);
+}
