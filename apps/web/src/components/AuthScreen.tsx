@@ -3,6 +3,7 @@ import { Eye, EyeOff, ArrowRight, ShieldCheck, KeyRound, Mail } from 'lucide-rea
 import { BrandMark } from './BrandMark';
 import { ASSETS } from '../data/seedData';
 import { Button, Input } from './ui/Primitives';
+import { authApi, setToken } from '../lib/api';
 
 interface AuthScreenProps {
   publicRegistrationEnabled: boolean;
@@ -22,30 +23,42 @@ export function AuthScreen({
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('aarav@silentpanel.net');
   const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('••••••••••••');
+  const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (mode === 'login') {
-      if (!email.trim()) {
-        onNotify('Email required', 'Enter your account email to continue.', 'warning');
+      if (!email.trim() || !password.trim()) {
+        onNotify('Missing details', 'Enter your email and password to continue.', 'warning');
         return;
       }
-      onNotify('Signed in to SilentPanel', `Welcome back, ${email}.`, 'success');
-      onEnterAdmin(email);
+      try {
+        const res = await authApi.login(email.trim(), password);
+        setToken(res.accessToken);
+        onNotify('Signed in to SilentPanel', `Welcome back, ${email}.`, 'success');
+        onEnterAdmin(res.user?.email || email);
+      } catch (err: any) {
+        onNotify('Sign in failed', err?.message || 'Check your credentials.', 'error');
+      }
     } else if (mode === 'register') {
       if (!publicRegistrationEnabled) {
         onNotify('Registration disabled', 'Public sign-ups are turned off by the administrator.', 'error');
         return;
       }
-      if (!username.trim() || !email.trim()) {
-        onNotify('Missing details', 'Please enter both username and email.', 'warning');
+      if (!username.trim() || !email.trim() || !password.trim()) {
+        onNotify('Missing details', 'Please enter username, email and password.', 'warning');
         return;
       }
-      onNotify('Account created (UI preview)', 'Entering your player workspace.', 'success');
-      onEnterPlayer(email);
+      try {
+        const res = await authApi.register(username.trim(), email.trim(), password);
+        setToken(res.accessToken);
+        onNotify('Account created', 'Entering your player workspace.', 'success');
+        onEnterPlayer(res.user?.email || email);
+      } catch (err: any) {
+        onNotify('Registration failed', err?.message || 'Could not create account.', 'error');
+      }
     } else if (mode === 'reset') {
       onNotify('Reset instructions queued', `Preview link prepared for ${email}.`, 'info');
       setMode('login');

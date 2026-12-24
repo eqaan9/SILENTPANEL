@@ -32,10 +32,12 @@ import {
   PlayerRecord,
   ScheduleTask,
   ServerInstance,
+  ServerPowerState,
   ToastMessage,
   UserPreferences,
 } from './types/panel';
 import { AuthScreen } from './components/AuthScreen';
+import { getToken, nodesApi, allocationsApi, serversApi, authApi } from './lib/api';
 import { AdminLayout } from './components/AdminLayout';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { NodesView } from './components/admin/NodesView';
@@ -68,8 +70,104 @@ function nowTime(): string {
     .join(':');
 }
 
+function mapNode(n: any): PanelNode {
+  return {
+    id: n.id,
+    name: n.name,
+    fqdn: n.publicAddress || n.name,
+    locationId: n.location || 'loc',
+    locationName: n.location || 'Unknown',
+    status: n.status === 'pending' ? 'pending' : n.status === 'online' ? 'online' : n.status === 'reconnecting' ? 'reconnecting' : n.status === 'maintenance' ? 'maintenance' : n.status === 'error' ? 'degraded' : 'offline',
+    agentVersion: n.agentVersion || 'Unknown',
+    cpuCores: n.cpuCores ?? 0,
+    cpuUsagePct: 0,
+    ramTotalMb: n.memoryMb ?? 0,
+    ramUsedMb: 0,
+    diskTotalGb: (n.diskMb ?? 0) / 1024,
+    diskUsedGb: 0,
+    networkInMbps: 0,
+    networkOutMbps: 0,
+    uptime: '—',
+    lastHeartbeat: n.lastHeartbeat ? new Date(n.lastHeartbeat).toLocaleString() : 'Never',
+    dockerVersion: '—',
+    os: '—',
+    tags: [],
+    overAllocationPct: 0,
+    sftpPort: 2022,
+    bindAddress: '0.0.0.0',
+    tlsEnabled: true,
+    connectionMode: n.connectionMode,
+    publicAddress: n.publicAddress || undefined,
+  };
+}
+
+function mapAllocation(a: any): AllocationRecord {
+  return {
+    id: a.id,
+    nodeId: a.nodeId,
+    nodeName: 'Node',
+    ip: a.ip,
+    ipVersion: String(a.ip).includes(':') ? 'IPv6' : 'IPv4',
+    port: a.port,
+    alias: a.alias || undefined,
+    assignedServerId: a.serverId || undefined,
+    assignedServerName: undefined,
+    isPrimary: !!a.primary,
+    status: a.assigned ? 'in-use' : 'available',
+  };
+}
+
+function mapServer(s: any): ServerInstance {
+  const softwareMap: Record<string, ServerInstance['software']> = { paper: 'Paper', purpur: 'Purpur', vanilla: 'Vanilla', fabric: 'Fabric', neoforge: 'NeoForge', velocity: 'Velocity' };
+  const stateMap: Record<string, ServerPowerState> = { running: 'running', starting: 'starting', stopping: 'stopping', installing: 'installing', error: 'offline', stopped: 'offline', offline: 'offline' };
+  return {
+    id: s.id,
+    identifier: String(s.id).slice(0, 8),
+    name: s.name,
+    description: '',
+    ownerName: 'Owner',
+    ownerEmail: '',
+    nodeId: s.nodeId,
+    nodeName: s.node?.name || 'Node',
+    address: '127.0.0.1',
+    port: 25565,
+    edition: 'Java',
+    software: softwareMap[s.software] || 'Paper',
+    version: s.version,
+    javaRuntime: `Java ${s.javaVersion}`,
+    startupCommand: s.startupCmd || '',
+    state: stateMap[s.state] || 'offline',
+    backdrop: 'overworld',
+    cpuLimitPct: (s.cpuLimit ?? 1) * 100,
+    cpuUsagePct: 0,
+    ramLimitMb: s.memoryMb,
+    ramUsageMb: 0,
+    diskLimitGb: (s.diskMb ?? 0) / 1024,
+    diskUsageGb: 0,
+    playersOnline: 0,
+    playersMax: 20,
+    tps: null,
+    mspt: null,
+    uptime: '—',
+    tags: [],
+    properties: {
+      motd: s.name,
+      gamemode: 'survival',
+      difficulty: 'normal',
+      maxPlayers: 20,
+      viewDistance: 10,
+      simulationDistance: 10,
+      onlineMode: true,
+      whitelist: false,
+      pvp: true,
+      allowFlight: false,
+      spawnProtection: 16,
+    },
+  };
+}
+
 export default function App() {
-  const [workspace, setWorkspace] = useState<AppWorkspace>('admin');
+  const [workspace, setWorkspace] = useState<AppWorkspace>(getToken() ? 'admin' : 'auth');
   const [adminRoute, setAdminRoute] = useState<AdminRoute>('dashboard');
   const [userEmail, setUserEmail] = useState('aarav@silentpanel.net');
   const [preferences, setPreferences] = useState<UserPreferences>(loadPreferences);
@@ -92,6 +190,22 @@ export default function App() {
   const [tunnels] = useState(INITIAL_TUNNELS);
   const [activity, setActivity] = useState<ActivityEvent[]>(INITIAL_ACTIVITY);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  useEffect(() => {
+    if (!getToken()) return;
+    (async () => {
+      try {
+        const [ns, as, ss] = await Promise.all([nodesApi.list(), allocationsApi.list(), serversApi.list()]);
+        setNodes(ns.map(mapNode));
+        setAllocations(as.map(mapAllocation));
+        setServers(ss.map(mapServer));
+        const me = await authApi.me().catch(() => null);
+        if (me?.email) setUserEmail(me.email);
+      } catch {
+        // keep preview data on failure
+      }
+    })();
+  }, []);
 
   const notify = useCallback(
     (title: string, description?: string, variant: ToastMessage['variant'] = 'info') => {
@@ -427,10 +541,16 @@ export default function App() {
       {workspace === 'auth' ? (
         <AuthScreen
           publicRegistrationEnabled={preferences.publicRegistrationEnabled}
-          onEnterAdmin={(email) => {
+          onEnterAdmin={async (email) => {
             setUserEmail(email);
             setWorkspace('admin');
             setAdminRoute('dashboard');
+            try {
+              const [ns, as, ss] = await Promise.all([nodesApi.list(), allocationsApi.list(), serversApi.list()]);
+              setNodes(ns.map(mapNode));
+              setAllocations(as.map(mapAllocation));
+              setServers(ss.map(mapServer));
+            } catch {}
           }}
           onEnterPlayer={(email) => {
             setUserEmail(email);

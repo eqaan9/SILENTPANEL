@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { aiApi } from '../../lib/api';
 import {
   Plus,
   RotateCcw,
@@ -617,9 +618,16 @@ export function AssistantTab({
           <Button
             variant="primary"
             size="sm"
-            onClick={() => {
+            onClick={async () => {
+              const msg = prompt.trim();
+              if (!msg) return;
               setPrompt('');
-              onNotify('Frontend preview mode', 'Connect your backend AI adapter to process live prompts.', 'info');
+              try {
+                const res = await aiApi.chat({ message: msg, serverId: server.id, provider, model, baseUrl, apiKey });
+                onNotify('Assistant reply', res.reply, 'success');
+              } catch (err: any) {
+                onNotify('Assistant failed', err?.message || 'Check provider configuration.', 'error');
+              }
             }}
           >
             <Send className="w-3.5 h-3.5" /> Send
