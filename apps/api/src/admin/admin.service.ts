@@ -35,11 +35,63 @@ export class AdminService {
       take: 5,
       include: { owner: { select: { username: true } }, node: { select: { name: true } } },
     });
+
+    // Real resource usage and traffic from the latest node metrics.
+    const recentMetrics = await prisma.nodeMetric.findMany({
+      orderBy: { recordedAt: 'desc' },
+      take: 120,
+    });
+    const latestByNode = new Map<string, typeof recentMetrics[number]>();
+    for (const m of recentMetrics) {
+      if (!latestByNode.has(m.nodeId)) latestByNode.set(m.nodeId, m);
+    }
+    const latest = [...latestByNode.values()];
+    const sum = (fn: (m: typeof latest[number]) => number) => latest.reduce((acc, m) => acc + fn(m), 0);
+    const memoryUsedMb = Math.round(sum((m) => m.ramUsedMb));
+    const memoryTotalMb = Math.round(sum((m) => m.ramTotalMb));
+    const diskUsedGb = Number(sum((m) => m.diskUsedGb).toFixed(1));
+    const diskTotalGb = Number(sum((m) => m.diskTotalGb).toFixed(1));
+    const cpuPercent = latest.length
+      ? Number((sum((m) => m.cpuPercent) / latest.length).toFixed(1))
+      : 0;
+    const trafficSeries = recentMetrics
+      .slice()
+      .reverse()
+      .slice(-24)
+      .map((m) => ({
+        t: m.recordedAt,
+        rx: Number(m.networkRx),
+        tx: Number(m.networkTx),
+        cpu: Number(m.cpuPercent),
+      }));
+
     return {
       users, nodes: nodes.length, onlineNodes, offlineNodes: nodes.length - onlineNodes,
       servers, runningServers: running, allocations, backups, auditCount, pendingInvitations: tickets,
       serversByState: serversByState.map((s) => ({ state: s.state, count: s._count._all })),
       recentActivity, recentServers,
+      resourceUsage: {
+        cpuPercent,
+        memoryUsedMb,
+        memoryTotalMb,
+        diskUsedGb,
+        diskTotalGb,
+        nodesWithMetrics: latest.length,
+        memoryPercent: memoryTotalMb > 0 ? Number(((memoryUsedMb / memoryTotalMb) * 100).toFixed(1)) : 0,
+        diskPercent: diskTotalGb > 0 ? Number(((diskUsedGb / diskTotalGb) * 100).toFixed(1)) : 0,
+      },
+      networkTraffic: {
+        rxBytes: sum((m) => Number(m.networkRx)),
+        txBytes: sum((m) => Number(m.networkTx)),
+        series: trafficSeries,
+      },
+      systemStatus: {
+        database: 'ok',
+        nodesOnline: onlineNodes,
+        nodesTotal: nodes.length,
+        maintenance: nodes.filter((n) => n.maintenance).length,
+        time: new Date().toISOString(),
+      },
     };
   }
 

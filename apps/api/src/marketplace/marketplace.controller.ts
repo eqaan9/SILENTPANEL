@@ -11,18 +11,18 @@ export class MarketplaceController {
   private admin(req: any) { return req.user?.role === 'owner' || req.user?.role === 'administrator'; }
 
   @Get('marketplace/search')
-  search(@Query('provider') provider: string, @Query('query') query?: string, @Query('gameVersion') gameVersion?: string, @Query('loader') loader?: string, @Query('limit') limit?: string) {
-    return this.svc.search(provider || 'modrinth', { query, gameVersion, loader, limit: limit ? Number(limit) : undefined });
+  search(@Req() req: any, @Query('provider') provider: string, @Query('query') query?: string, @Query('gameVersion') gameVersion?: string, @Query('loader') loader?: string, @Query('type') type?: string, @Query('limit') limit?: string) {
+    return this.svc.search(provider || 'modrinth', { query, gameVersion, loader, type, limit: limit ? Number(limit) : undefined, userId: req.user.sub });
   }
 
   @Get('marketplace/projects/:provider/:id')
-  project(@Param('provider') provider: string, @Param('id') id: string) {
-    return this.svc.getProject(provider, id);
+  project(@Req() req: any, @Param('provider') provider: string, @Param('id') id: string) {
+    return this.svc.getProject(provider, id, req.user.sub);
   }
 
   @Get('marketplace/projects/:provider/:id/versions')
-  versions(@Param('provider') provider: string, @Param('id') id: string, @Query('gameVersion') gameVersion?: string, @Query('loader') loader?: string) {
-    return this.svc.versions(provider, id, { gameVersion, loader });
+  versions(@Req() req: any, @Param('provider') provider: string, @Param('id') id: string, @Query('gameVersion') gameVersion?: string, @Query('loader') loader?: string) {
+    return this.svc.versions(provider, id, { gameVersion, loader }, req.user.sub);
   }
 
   @Post('servers/:id/marketplace/install')

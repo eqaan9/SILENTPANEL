@@ -21,6 +21,7 @@ export const ADMIN_GROUPS: NavGroup[] = [
     { label: 'Allocations', href: '/admin/allocations', icon: '⇄' },
     { label: 'Node Monitoring', href: '/admin/monitoring', icon: '◔' },
     { label: 'Network', href: '/admin/network', icon: '⌁' },
+    { label: 'Tunnels', href: '/admin/tunnels', icon: '⇌' },
   ]},
   { title: 'Server Management', items: [
     { label: 'All Servers', href: '/admin/servers', icon: '▣' },
@@ -40,7 +41,6 @@ export const ADMIN_GROUPS: NavGroup[] = [
     { label: 'Domains', href: '/admin/domains', icon: '◍' },
     { label: 'DNS Records', href: '/admin/dns', icon: '⋄' },
     { label: 'Cloudflare', href: '/admin/cloudflare', icon: '☁' },
-    { label: 'Tunnels', href: '/admin/tunnels', icon: '⇌' },
     { label: 'Reverse Proxy', href: '/admin/reverse-proxy', icon: '⇆' },
     { label: 'SSL', href: '/admin/ssl', icon: '⚷' },
   ]},
@@ -109,21 +109,20 @@ export default function AppShell({ children, variant = 'player' }: { children: R
 
   return (
     <div className="sp-env min-h-screen flex">
-      {/* Mobile overlay */}
-      {open && <div className="fixed inset-0 bg-black/60 z-30 lg:hidden" onClick={() => setOpen(false)} />}
-      <aside className={`fixed lg:sticky top-0 z-40 h-screen w-64 shrink-0 border-r border-border bg-surface/95 backdrop-blur flex flex-col transition-transform ${open ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
-        <div className="px-4 py-4 border-b border-border flex items-center justify-between">
+      {open && <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-30 lg:hidden" onClick={() => setOpen(false)} />}
+      <aside className={`fixed lg:sticky top-0 z-40 h-screen w-[248px] shrink-0 border-r border-border/70 bg-[color-mix(in_srgb,var(--surface)_70%,#05030a)] backdrop-blur-xl flex flex-col transition-transform ${open ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+        <div className="px-4 py-4 border-b border-border/60 flex items-center justify-between">
           <Link href={isAdmin ? '/admin' : '/dashboard'}><Logo /></Link>
           {isAdmin && <span className="sp-badge sp-badge-primary">Admin</span>}
         </div>
         <nav className="flex-1 overflow-y-auto py-3 px-2.5 space-y-4">
           {groups.map((g) => (
             <div key={g.title}>
-              {isAdmin && <div className="px-2.5 mb-1.5 text-[10px] font-bold tracking-[0.16em] uppercase text-muted/80">{g.title}</div>}
+              <div className="px-3 mb-1.5 text-[10px] font-extrabold tracking-[0.18em] uppercase text-muted/65">{g.title}</div>
               <div className="space-y-0.5">
                 {g.items.map((item) => (
-                  <Link key={item.href} href={item.href} className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors ${active(item.href) ? 'bg-primary/20 text-foreground font-medium border border-primary/30' : 'text-muted hover:text-foreground hover:bg-surface2 border border-transparent'}`}>
-                    <span className="w-4 text-center opacity-80 text-xs">{item.icon}</span>
+                  <Link key={item.href} href={item.href} className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] transition-all ${active(item.href) ? 'bg-gradient-to-r from-primary/35 to-primary/10 text-white font-semibold border border-primary/35 shadow-[0_8px_24px_-16px_var(--primary)]' : 'text-muted hover:text-foreground hover:bg-surface2/70 border border-transparent'}`}>
+                    <span className={`w-5 h-5 grid place-items-center rounded-md text-[11px] ${active(item.href) ? 'bg-primary/40 text-white' : 'bg-surface2/80 text-muted group-hover:text-foreground'}`}>{item.icon}</span>
                     <span className="truncate">{item.label}</span>
                   </Link>
                 ))}
@@ -131,44 +130,42 @@ export default function AppShell({ children, variant = 'player' }: { children: R
             </div>
           ))}
         </nav>
-        <div className="p-3 border-t border-border space-y-2">
-          {!isAdmin && user && (
-            <Link href="/account" className="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-surface2">
-              <div className="w-8 h-8 rounded-lg bg-primary/25 border border-primary/40 grid place-items-center text-xs font-bold uppercase">{user.username.slice(0, 2)}</div>
+        <div className="p-3 border-t border-border/60 space-y-2">
+          {user && (
+            <div className="flex items-center gap-2.5 px-2 py-2 rounded-xl bg-surface2/60 border border-border/60">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-fuchsia-700 grid place-items-center text-xs font-extrabold uppercase text-white">{user.username.slice(0, 2)}</div>
               <div className="min-w-0">
                 <div className="text-xs font-semibold truncate">{user.username}</div>
                 <div className="text-[10px] text-muted truncate capitalize">{user.role}</div>
               </div>
-            </Link>
+            </div>
           )}
-          {isAdmin && user && (
-            <Link href="/dashboard" className="sp-btn sp-btn-ghost w-full text-xs">Exit admin</Link>
-          )}
+          {isAdmin && <Link href="/dashboard" className="sp-btn sp-btn-ghost w-full text-xs">Exit admin</Link>}
           <button onClick={() => { logout(); router.push('/login'); }} className="sp-btn sp-btn-ghost w-full text-xs">Sign out</button>
         </div>
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 h-14 border-b border-border bg-background/80 backdrop-blur flex items-center gap-3 px-4 lg:px-6">
+        <header className="sticky top-0 z-20 h-16 border-b border-border/60 bg-[color-mix(in_srgb,var(--background)_72%,transparent)] backdrop-blur-xl flex items-center gap-3 px-4 lg:px-6">
           <button className="lg:hidden sp-btn sp-btn-ghost px-2 py-1.5" onClick={() => setOpen(true)} aria-label="Open menu">☰</button>
           <div className="lg:hidden"><Logo compact /></div>
           <div className="hidden sm:flex items-center gap-2 text-xs text-muted">
-            <span className="w-1.5 h-1.5 rounded-full bg-success inline-block" />
-            <span>{isAdmin ? 'Administration' : 'Player Panel'}</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-success inline-block shadow-[0_0_10px_var(--success)]" />
+            <span className="font-semibold">{isAdmin ? 'Administration' : 'Player Panel'}</span>
           </div>
           <div className="flex-1" />
           {loading ? <span className="text-xs text-muted">Loading…</span> : user && (
             <div className="flex items-center gap-2">
               <ThemeQuick />
-              <Link href="/account" className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-border text-xs">
-                <span className="w-5 h-5 rounded bg-primary/25 grid place-items-center text-[10px] font-bold uppercase">{user.username.slice(0, 1)}</span>
+              <Link href="/account" className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-border/80 bg-surface2/50 text-xs">
+                <span className="w-5 h-5 rounded-md bg-gradient-to-br from-primary to-fuchsia-700 grid place-items-center text-[10px] font-bold uppercase text-white">{user.username.slice(0, 1)}</span>
                 <span className="max-w-[120px] truncate">{user.username}</span>
                 <span className="text-muted capitalize">{user.role}</span>
               </Link>
             </div>
           )}
         </header>
-        <main className="flex-1 p-4 sm:p-6 max-w-[1500px] w-full mx-auto">{children}</main>
+        <main className="flex-1 p-4 sm:p-6 max-w-[1520px] w-full mx-auto">{children}</main>
       </div>
     </div>
   );

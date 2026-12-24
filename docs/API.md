@@ -44,9 +44,12 @@ All responses use `{ data, error, meta }` envelope.
 
 ## Networking (Playit)
 
-- `GET /networking/providers`, `POST /networking/playit/connect`.
-- `GET /servers/:id/tunnels`, `POST`, `DELETE`.
-- `POST /servers/:id/tunnels/:id/test`.
+- `GET /servers/:id/network`, `PATCH /servers/:id/network` (connection method `direct` or `playit`).
+- `GET /servers/:id/tunnels`, `POST /servers/:id/tunnels`, `POST /servers/:id/tunnels/check`.
+- `POST /tunnels/:id/check`, `DELETE /tunnels/:id?confirm=true` (removes the association only).
+- Admin: `GET /admin/tunnels`, `POST /admin/tunnels/:id/diagnose`, `POST /admin/tunnels/:id/remove`.
+- Admin: `POST /admin/nodes/:nodeId/playit/check`, `/playit/install`, `/playit/remove`.
+- Playit tunnel creation is dashboard-driven; no tunnel-provisioning API is called. See `docs/PLAYIT.md`.
 
 ## Domains
 

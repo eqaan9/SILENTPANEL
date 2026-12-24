@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/volume"
@@ -233,9 +232,7 @@ func dockerInspect(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case info.State.Running:
 			state = "running"
-		case info.State.Starting:
-			state = "starting"
-		case info.State.Restarting:
+		case info.State.Restarting || info.State.Status == "restarting":
 			state = "starting"
 		case info.State.OOMKilled || (info.State.ExitCode != 0 && !info.State.Running):
 			state = "crashed"
@@ -243,7 +240,12 @@ func dockerInspect(w http.ResponseWriter, r *http.Request) {
 			state = "error"
 		}
 	}
-	json.NewEncoder(w).Encode(map[string]any{"state": state, "running": info.State != nil && info.State.Running, "exitCode": func() int { if info.State != nil { return info.State.ExitCode }; return 0 }()})
+	json.NewEncoder(w).Encode(map[string]any{"state": state, "running": info.State != nil && info.State.Running, "exitCode": func() int {
+		if info.State != nil {
+			return info.State.ExitCode
+		}
+		return 0
+	}()})
 }
 
 func dockerStats(w http.ResponseWriter, r *http.Request) {
@@ -260,7 +262,7 @@ func dockerStats(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	var raw struct {
-		CPUStats    struct {
+		CPUStats struct {
 			CPUUsage struct {
 				TotalUsage uint64 `json:"total_usage"`
 			} `json:"cpu_usage"`
@@ -274,8 +276,8 @@ func dockerStats(w http.ResponseWriter, r *http.Request) {
 			SystemUsage uint64 `json:"system_cpu_usage"`
 		} `json:"precpu_stats"`
 		MemoryStats struct {
-			Usage uint64 `json:"usage"`
-			Limit uint64 `json:"limit"`
+			Usage uint64            `json:"usage"`
+			Limit uint64            `json:"limit"`
 			Stats map[string]uint64 `json:"stats"`
 		} `json:"memory_stats"`
 		Networks map[string]struct {

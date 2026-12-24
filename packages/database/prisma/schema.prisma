@@ -102,6 +102,7 @@ model Node {
   allocations   Allocation[]
   servers       Server[]
   nodeMetrics   NodeMetric[]
+  playitAgent   PlayitAgent?
   agentSecret   String?
 
   @@index([status])
@@ -179,6 +180,7 @@ model Server {
   installedMods    InstalledMod[]
   metrics          ServerMetric[]
   subusers         ServerSubuser[]
+  tunnels          Tunnel[]
 
   @@index([ownerId])
   @@index([nodeId])
@@ -314,17 +316,49 @@ model InstalledMod {
 // ---------- Networking ----------
 
 model Tunnel {
-  id          String       @id @default(cuid())
-  serverId    String
-  provider    String
-  externalId  String?
-  hostname    String
-  port        Int
-  localPort   Int
-  status      TunnelStatus @default(pending)
-  createdAt   DateTime     @default(now())
+  id              String       @id @default(cuid())
+  serverId        String
+  server          Server       @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  agentId         String?
+  agent           PlayitAgent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  provider        String       @default("playit")
+  externalId      String?
+  name            String?
+  hostname        String
+  port            Int
+  localPort       Int
+  protocol        String       @default("tcp")
+  edition         String       @default("java")
+  status          TunnelStatus @default(pending)
+  tunnelOnline    Boolean      @default(false)
+  serverReachable Boolean      @default(false)
+  verified        Boolean      @default(false)
+  lastCheckAt     DateTime?
+  lastError       String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @default(now()) @updatedAt
 
   @@index([serverId])
+  @@index([agentId])
+}
+
+model PlayitAgent {
+  id                String   @id @default(cuid())
+  nodeId            String   @unique
+  node              Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  provider          String   @default("playit")
+  status            String   @default("not_configured")
+  secretEncrypted   String?
+  containerName     String   @default("silentpanel-playit")
+  method            String   @default("docker")
+  providerReachable Boolean?
+  tunnelCount       Int?
+  lastCheckAt       DateTime?
+  lastError         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
+
+  tunnels           Tunnel[]
 }
 
 enum TunnelStatus {

@@ -476,6 +476,9 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   async remove(id: string, userId?: string, isAdmin?: boolean, role = 'customer') {
     const server = await this.get(id, userId, isAdmin, role);
     try { await this.agent.removeServer(server.nodeId, id); } catch {}
+    // Remove this server's tunnel associations only. The shared Playit agent
+    // and tunnels of other servers on the node are not touched.
+    await prisma.tunnel.deleteMany({ where: { serverId: id } }).catch(() => {});
     await prisma.allocation.updateMany({ where: { serverId: id }, data: { assigned: false, serverId: null, primary: false } });
     return prisma.server.delete({ where: { id } });
   }

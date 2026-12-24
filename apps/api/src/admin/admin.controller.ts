@@ -25,9 +25,6 @@ export class AdminController {
   @Get('schedules')
   schedules() { return this.admin.listSchedules(); }
 
-  @Get('tunnels')
-  tunnels() { return this.admin.listAllTunnels(); }
-
   @Get('users')
   users() { return this.admin.listUsers(); }
 

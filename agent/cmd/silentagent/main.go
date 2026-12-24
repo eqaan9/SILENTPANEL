@@ -145,6 +145,12 @@ func main() {
 	mux.HandleFunc("POST /servers/{id}/files/rename", dockerFileRename)
 	mux.HandleFunc("GET /servers/{id}/files/download", dockerFileDownload)
 
+	// PlayIt agent lifecycle and connectivity checks on this node
+	mux.HandleFunc("GET /playit/status", playitStatusHandler)
+	mux.HandleFunc("POST /playit/install", playitInstallHandler)
+	mux.HandleFunc("POST /playit/remove", playitRemoveHandler)
+	mux.HandleFunc("POST /playit/test", playitTestHandler)
+
 	handler := authMiddleware(secretProvider, mux)
 
 	addr := ":8443"

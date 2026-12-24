@@ -61,22 +61,30 @@ export default function CreateServerWizard() {
           ...(isAdmin && form.ownerId ? { ownerId: form.ownerId } : {}),
         }),
       });
-      router.push(`/servers/${created.id}/console`);
+      router.push(`/servers/${created.id}`);
     } catch (e: any) { setErr(e.message || 'Failed to create server'); }
     finally { setBusy(false); }
   }
 
   if (nodes === null) return <Spinner label="Loading nodes and templates…" />;
 
+  const stepList = [[1, 'Game'], [2, 'Node & Owner'], [3, 'Resources & Review']];
+
   return (
-    <div className="grid lg:grid-cols-[1fr_320px] gap-4">
-      <Card>
-        <div className="flex items-center gap-2 mb-5 text-xs overflow-x-auto">
-          {[['1', 'Software'], ['2', 'Node & location'], ['3', 'Resources']].map(([n, label]) => (
-            <button key={n} type="button" onClick={() => setStep(Number(n))} className={`flex items-center gap-2 px-2 py-1 rounded-lg whitespace-nowrap ${step === Number(n) ? 'bg-primary/20 text-foreground' : 'text-muted'}`}>
-              <span className={`w-5 h-5 rounded-full grid place-items-center text-[10px] font-bold ${step >= Number(n) ? 'bg-primary text-white' : 'bg-surface2'}`}>{n}</span>{label}
-            </button>
-          ))}
+    <div className="grid lg:grid-cols-[1fr_340px] gap-4">
+      <Card className="overflow-hidden">
+        <div className="sp-surface-glow -m-4 sm:-m-5 mb-4 px-4 sm:px-5 py-4 border-b border-border/60">
+          <div className="flex items-center justify-between gap-2 overflow-x-auto">
+            {stepList.map(([n, label], i) => (
+              <div key={n} className="flex items-center gap-2 shrink-0">
+                <button type="button" onClick={() => setStep(Number(n))} className="flex items-center gap-2">
+                  <span className={`w-8 h-8 rounded-full grid place-items-center text-xs font-extrabold border transition-colors ${step === Number(n) ? 'bg-gradient-to-br from-primary to-fuchsia-600 text-white border-primary shadow-[0_0_20px_-4px_var(--primary)]' : step > Number(n) ? 'bg-primary/25 text-white border-primary/40' : 'bg-surface2 text-muted border-border'}`}>{step > Number(n) ? '✓' : n}</span>
+                  <span className={`text-xs font-bold whitespace-nowrap ${step === Number(n) ? 'text-foreground' : 'text-muted'}`}>{label}</span>
+                </button>
+                {i < stepList.length - 1 && <span className="w-10 sm:w-16 h-px bg-border mx-1" />}
+              </div>
+            ))}
+          </div>
         </div>
 
         {step === 1 && (
@@ -85,9 +93,9 @@ export default function CreateServerWizard() {
               <span className="sp-label">Server software</span>
               <div className="grid sm:grid-cols-2 gap-2">
                 {software.map((s) => (
-                  <button key={s.id} type="button" onClick={() => setForm({ ...form, software: s.id })} className={`text-left px-3 py-2.5 rounded-lg border ${form.software === s.id ? 'border-primary bg-primary/15' : 'border-border hover:border-primary/40'}`}>
-                    <div className="text-sm font-semibold">{s.name}</div>
-                    <div className="text-[11px] text-muted">{s.description}</div>
+                  <button key={s.id} type="button" onClick={() => setForm({ ...form, software: s.id })} className={`text-left px-3.5 py-3 rounded-xl border transition-all ${form.software === s.id ? 'border-primary bg-primary/15 shadow-[0_10px_28px_-20px_var(--primary)]' : 'border-border hover:border-primary/40 bg-surface2/40'}`}>
+                    <div className="text-sm font-bold">{s.name}</div>
+                    <div className="text-[11px] text-muted mt-0.5">{s.description}</div>
                   </button>
                 ))}
               </div>
@@ -118,8 +126,8 @@ export default function CreateServerWizard() {
                   {nodes.map((n) => {
                     const online = n.status === 'online';
                     return (
-                      <button key={n.id} type="button" disabled={!online} onClick={() => setForm({ ...form, nodeId: n.id })} className={`text-left px-3 py-2.5 rounded-lg border disabled:opacity-50 ${form.nodeId === n.id ? 'border-primary bg-primary/15' : 'border-border hover:border-primary/40'}`}>
-                        <div className="flex items-center justify-between"><div className="text-sm font-semibold">{n.name}</div><span className={`sp-badge ${online ? 'sp-badge-success' : 'sp-badge-danger'}`}>{n.status}</span></div>
+                      <button key={n.id} type="button" disabled={!online} onClick={() => setForm({ ...form, nodeId: n.id })} className={`text-left px-3.5 py-3 rounded-xl border disabled:opacity-50 transition-all ${form.nodeId === n.id ? 'border-primary bg-primary/15' : 'border-border hover:border-primary/40 bg-surface2/40'}`}>
+                        <div className="flex items-center justify-between gap-2"><div className="text-sm font-bold">{n.name}</div><span className={`sp-badge ${online ? 'sp-badge-success' : 'sp-badge-danger'}`}>{n.status}</span></div>
                         <div className="text-[11px] text-muted mt-1">{n.location || 'No location'} · {n.publicAddress}</div>
                         <div className="text-[11px] text-muted">{(n.memoryMb ?? 0) > 0 ? `${Math.round(n.memoryMb / 1024)} GB RAM · ` : ''}{(n.cpuCores ?? 0) > 0 ? `${n.cpuCores} cores · ` : ''}{n._count?.servers ?? 0} servers</div>
                       </button>
@@ -166,10 +174,10 @@ export default function CreateServerWizard() {
           </div>
         )}
 
-        <div className="flex items-center justify-between mt-6 pt-4 border-t border-border">
-          <button type="button" className="sp-btn sp-btn-ghost" disabled={step === 1} onClick={() => setStep(step - 1)}>Back</button>
+        <div className="flex items-center justify-between mt-6 pt-4 border-t border-border/60">
+          <button type="button" className="sp-btn sp-btn-ghost" disabled={step === 1} onClick={() => setStep(step - 1)}>← Back</button>
           {step < 3 ? (
-            <button type="button" className="sp-btn sp-btn-primary" disabled={!canNext} onClick={() => { setErr(''); setStep(step + 1); }}>Continue</button>
+            <button type="button" className="sp-btn sp-btn-primary" disabled={!canNext} onClick={() => { setErr(''); setStep(step + 1); }}>Next →</button>
           ) : (
             <button type="button" className="sp-btn sp-btn-primary" disabled={busy || !canNext || !selectedNode} onClick={submit}>{busy ? 'Creating on node…' : 'Create server'}</button>
           )}
@@ -177,18 +185,27 @@ export default function CreateServerWizard() {
       </Card>
 
       <div className="space-y-4">
-        <Card title="Summary">
-          <dl className="space-y-2 text-sm">
-            <div className="flex justify-between"><dt className="text-muted">Software</dt><dd>{selectedSoftware?.name ?? form.software}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Version</dt><dd>{form.version || '—'}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Java</dt><dd>{form.javaVersion}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Node</dt><dd>{selectedNode?.name ?? '—'}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Memory</dt><dd>{form.memoryMb} MB</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">CPU</dt><dd>{form.cpuLimit} cores</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Disk</dt><dd>{form.diskMb} MB</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Name</dt><dd className="truncate max-w-[150px]">{form.name || '—'}</dd></div>
+        <Card title="Summary" subtitle="Review your server before deploy">
+          <dl className="space-y-2.5 text-sm">
+            <div className="flex justify-between gap-2"><dt className="text-muted">Software</dt><dd className="font-semibold">{selectedSoftware?.name ?? form.software}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-muted">Version</dt><dd className="font-semibold">{form.version || '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-muted">Java</dt><dd className="font-semibold">{form.javaVersion}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-muted">Node</dt><dd className="font-semibold">{selectedNode?.name ?? '—'}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-muted">Memory</dt><dd className="font-semibold">{form.memoryMb} MB</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-muted">CPU</dt><dd className="font-semibold">{form.cpuLimit} cores</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-muted">Disk</dt><dd className="font-semibold">{form.diskMb} MB</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-muted">Name</dt><dd className="font-semibold truncate max-w-[160px]">{form.name || '—'}</dd></div>
           </dl>
         </Card>
+        <div className="sp-card p-4">
+          <div className="flex items-start gap-3">
+            <span className="sp-icon-tile">⇌</span>
+            <div>
+              <div className="text-sm font-bold">Playit.gg ready</div>
+              <div className="text-[11px] text-muted mt-1">After creation, open Server → Networking to add a public Playit.gg address without port forwarding. The server keeps its local allocation.</div>
+            </div>
+          </div>
+        </div>
         <Notice>The node agent must confirm the container creation before the server is saved.</Notice>
       </div>
     </div>

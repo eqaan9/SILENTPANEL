@@ -107,6 +107,21 @@ export class AgentClientService {
   fileRename(nodeId: string, serverId: string, from: string, to: string) {
     return this.request(nodeId, 'POST', `/servers/${serverId}/files/rename?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {});
   }
+  // PlayIt agent lifecycle on the node host. Secrets are sent in signed bodies and never logged or echoed.
+  playitStatus(nodeId: string, localPort?: number) {
+    const suffix = localPort ? `?port=${localPort}` : '';
+    return this.request(nodeId, 'GET', `/playit/status${suffix}`);
+  }
+  playitInstall(nodeId: string, secretKey: string) {
+    return this.request(nodeId, 'POST', '/playit/install', { secretKey });
+  }
+  playitRemove(nodeId: string) {
+    return this.request(nodeId, 'POST', '/playit/remove', {});
+  }
+  playitTest(nodeId: string, body: { localPort?: number; protocol?: string; publicHost?: string; publicPort?: number }) {
+    return this.request(nodeId, 'POST', '/playit/test', body);
+  }
+
   fileDownload(nodeId: string, serverId: string, path: string): Promise<Buffer> {
     return this.signedFetch(nodeId, 'GET', `/servers/${serverId}/files/download?path=${encodeURIComponent(path)}`).then(async (res) => {
       if (!res.ok) throw new Error(`Agent ${res.status}: ${await res.text()}`);

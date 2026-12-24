@@ -20,12 +20,21 @@ export class MarketplaceService {
     throw new BadRequestException('CurseForge API key not configured');
   }
 
-  async search(provider: string, params: { query?: string; gameVersion?: string; loader?: string; limit?: number }) {
+  async search(provider: string, params: { query?: string; gameVersion?: string; loader?: string; type?: string; limit?: number; userId?: string }) {
     const q = params.query ?? '';
     const limit = Math.min(params.limit ?? 20, 50);
+    const type = params.type === 'mod' ? 'mod' : 'plugin';
     if (provider === 'modrinth') {
-      const url = `${MODRINTH}/search?query=${encodeURIComponent(q)}&limit=${limit}`;
+      const pluginLoaders = ['paper', 'spigot', 'purpur', 'bukkit', 'folia'];
+      const modLoaders = ['fabric', 'forge', 'neoforge', 'quilt'];
+      const allowed = type === 'plugin' ? pluginLoaders : modLoaders;
+      const loader = params.loader && allowed.includes(params.loader) ? params.loader : null;
+      const facets: string[][] = [];
+      facets.push(loader ? [`categories:${loader}`] : allowed.map((l) => `categories:${l}`));
+      if (params.gameVersion) facets.push([`versions:${params.gameVersion}`]);
+      const url = `${MODRINTH}/search?query=${encodeURIComponent(q)}&limit=${limit}&index=downloads&facets=${encodeURIComponent(JSON.stringify(facets))}`;
       const res = await fetch(url);
+      if (!res.ok) throw new BadRequestException('Modrinth search is unavailable right now');
       const data: any = await res.json();
       return (data?.hits ?? []).map((h: any) => ({
         provider: 'modrinth',
@@ -36,12 +45,24 @@ export class MarketplaceService {
         author: h.author,
         downloads: h.downloads,
         iconUrl: h.icon_url,
+        categories: h.categories ?? [],
+        versions: h.versions ?? [],
       }));
     }
     if (provider === 'curseforge') {
-      const key = await this.cfKey();
-      const url = `${CF_BASE}/mods/search?gameId=${MC_GAME_ID}&searchFilter=${encodeURIComponent(q)}&pageSize=${limit}`;
+      const key = await this.cfKey(params.userId);
+      const qs = new URLSearchParams({
+        gameId: String(MC_GAME_ID),
+        searchFilter: q,
+        pageSize: String(limit),
+        classId: type === 'plugin' ? '5' : '6',
+        sortField: '2',
+        sortOrder: 'desc',
+      });
+      if (params.gameVersion) qs.set('gameVersion', params.gameVersion);
+      const url = `${CF_BASE}/mods/search?${qs.toString()}`;
       const res = await fetch(url, { headers: { 'x-api-key': key } });
+      if (!res.ok) throw new BadRequestException('CurseForge search failed. Check the CurseForge API key.');
       const data: any = await res.json();
       return (data?.data ?? []).map((m: any) => ({
         provider: 'curseforge',
@@ -51,19 +72,21 @@ export class MarketplaceService {
         description: m.summary,
         downloads: m.downloadCount,
         iconUrl: m.logo?.thumbnailUrl,
+        categories: m.categories?.map((c: any) => c.name) ?? [],
+        versions: m.latestFilesIndexes?.map((f: any) => f.gameVersion).filter(Boolean) ?? [],
       }));
     }
     throw new BadRequestException('Unknown provider');
   }
 
-  async getProject(provider: string, id: string) {
+  async getProject(provider: string, id: string, userId?: string) {
     if (provider === 'modrinth') {
       const res = await fetch(`${MODRINTH}/project/${id}`);
       if (!res.ok) throw new NotFoundException('Project not found');
       return res.json();
     }
     if (provider === 'curseforge') {
-      const key = await this.cfKey();
+      const key = await this.cfKey(userId);
       const res = await fetch(`${CF_BASE}/mods/${id}`, { headers: { 'x-api-key': key } });
       if (!res.ok) throw new NotFoundException('Project not found');
       const data: any = await res.json();
@@ -72,7 +95,7 @@ export class MarketplaceService {
     throw new BadRequestException('Unknown provider');
   }
 
-  async versions(provider: string, id: string, params: { gameVersion?: string; loader?: string } = {}) {
+  async versions(provider: string, id: string, params: { gameVersion?: string; loader?: string } = {}, userId?: string) {
     if (provider === 'modrinth') {
       let url = `${MODRINTH}/project/${id}/version`;
       const qs: string[] = [];
@@ -93,7 +116,7 @@ export class MarketplaceService {
       }));
     }
     if (provider === 'curseforge') {
-      const key = await this.cfKey();
+      const key = await this.cfKey(userId);
       const res = await fetch(`${CF_BASE}/mods/${id}/files`, { headers: { 'x-api-key': key } });
       if (!res.ok) throw new NotFoundException('Files not found');
       const data: any = await res.json();
@@ -141,7 +164,7 @@ export class MarketplaceService {
     if (!versionId) {
       let vs;
       try {
-        vs = await this.versions(body.provider, projectId, { gameVersion: body.gameVersion, loader: body.loader });
+        vs = await this.versions(body.provider, projectId, { gameVersion: body.gameVersion, loader: body.loader }, userId);
       } catch {
         throw new BadRequestException('Project or version not found');
       }
@@ -152,7 +175,7 @@ export class MarketplaceService {
     } else {
       let vs;
       try {
-        vs = await this.versions(body.provider, projectId, {});
+        vs = await this.versions(body.provider, projectId, {}, userId);
       } catch {
         throw new BadRequestException('Project or version not found');
       }

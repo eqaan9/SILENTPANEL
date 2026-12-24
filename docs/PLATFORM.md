@@ -9,10 +9,10 @@ Admin pages are available at `/admin` to accounts with role `owner` or `administ
 | Group | Pages | Backend |
 | --- | --- | --- |
 | Overview | Dashboard, Activity, System Health | `/admin/overview`, `/admin/audit-logs`, `/admin/system/health` |
-| Infrastructure | Nodes, Locations, Allocations, Node Monitoring, Network | `/nodes`, `/allocations`, `/admin/monitoring` |
+| Infrastructure | Nodes, Locations, Allocations, Node Monitoring, Network, Tunnels | `/nodes`, `/allocations`, `/admin/monitoring`, `/admin/tunnels` |
 | Server Management | All Servers, Create Server, Templates, Eggs, Migration | `/servers`, `/minecraft/*`, `/servers/:id/clone` |
 | Users & Access | Users, Roles, Subusers, Invitations, Audit Logs | `/admin/users`, `/admin/roles`, `/servers/:id/subusers`, `/admin/invitations` |
-| Network & Domains | Domains, DNS Records, Cloudflare, Tunnels, Reverse Proxy, SSL | `/domains`, `/integrations/cloudflare`, `/admin/tunnels` |
+| Network & Domains | Domains, DNS Records, Cloudflare, Reverse Proxy, SSL | `/domains`, `/integrations/cloudflare` |
 | Platform | Marketplace, Plugins, Themes, Backups, Schedules | `/marketplace`, `/themes`, `/admin/backups`, `/admin/schedules` |
 | System | General Settings, Database, Storage, API, AI, Email, Auth, Logs, Maintenance | `/admin/settings`, `/ai/status`, `/admin/settings` |
 
@@ -20,7 +20,7 @@ Role permissions are stored in the `Permission` table and seeded by `scripts/boo
 
 ## Player panel and themes
 
-Each server has a Minecraft-influenced player view at `/servers/:id` with tabs: Console, File Manager, Marketplace, Backups, Players, Settings, Network, Schedules, Activity, AI. Every tab calls a real backend endpoint.
+Each server has a Minecraft-influenced player view at `/servers/:id` with a **Join Server** card on the overview and tabs: Overview, Console, Files, Marketplace, Backups, Players, Networking, Settings, Schedules, AI Assistant, Activity. Every tab calls a real backend endpoint. Server → Networking supports Playit.gg public endpoints; see `docs/PLAYIT.md`.
 
 Themes are seeded in the database (`Theme` table) with seven themes: Obsidian, Emerald, Nether, Ender, Diamond, Frost and Minimal. The active theme is stored per user (`UserTheme`), applied as CSS variables from the theme manifest, and kept in `localStorage` for the login screen. The user can toggle sword cursor, particles and reduced motion. Effects turn off for reduced motion, low-power devices and small screens.
 
@@ -52,7 +52,7 @@ Themes are seeded in the database (`Theme` table) with seven themes: Obsidian, E
 
 ## Known limitations (honest list)
 
-- **Agent build** was not compiled in this workspace (no Go toolchain). Build it with Go 1.26 on the node (`npm run node` or installer).
+- **Agent build** compiles with Go 1.26 (`go build ./...` and `go vet ./...` pass), but it was not run against a live Docker host in this workspace. Build it on the node (`npm run node` or installer).
 - **Disk quotas** per server are not enforced by Docker in this setup. The disk value is a limit shown in the UI and stored in the database.
 - **Cross-node migration** copies configuration only; world files are not copied automatically.
 - **Custom templates and eggs** are not stored in the database. Templates/Eggs pages show the real built-in software presets.
@@ -63,3 +63,4 @@ Themes are seeded in the database (`Theme` table) with seven themes: Obsidian, E
 - **Billing** is not active; no payment provider is integrated.
 - **Alerts** for monitoring are not implemented; only metrics and status are recorded.
 - **Reverse proxy / SSL management** remains in the installer (Nginx + Certbot); there is no UI to edit host configuration.
+- **Playit.gg tunnels** are created in the Playit dashboard (no documented public tunnel API); the panel installs the agent on the node, guides setup, and verifies the public endpoint from the node. Java/TCP only; Bedrock is not supported. See `docs/PLAYIT.md` for the full status and acceptance checklist. The Playit integration is **not end-to-end verified** in the workspace where it was written.

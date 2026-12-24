@@ -15,7 +15,7 @@ export default function AdminNetworkPage() {
     Promise.all([
       api<any[]>('/nodes').catch(() => []),
       api<any[]>('/allocations').catch(() => []),
-      api<any[]>('/admin/tunnels').catch(() => []),
+      api<any>('/admin/tunnels').then((d) => Array.isArray(d) ? d : (d?.tunnels ?? [])).catch(() => []),
     ]).then(([n, a, t]) => { setNodes(n); setAllocs(a); setTunnels(t); setLoading(false); });
   }, []);
 

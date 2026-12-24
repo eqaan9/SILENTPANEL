@@ -19,7 +19,7 @@ export interface ThemePrefs {
 }
 
 const FALLBACK: Record<string, ThemeManifest> = {
-  obsidian: { colors: { background: '#080b12', surface: '#0f141f', surface2: '#161d2c', border: '#243044', foreground: '#e6edf7', muted: '#8b9bb4', primary: '#7c5cff', accent: '#22d3ee', success: '#34d399', warning: '#fbbf24', danger: '#f87171' }, radius: '0.75rem', cursor: 'default', particles: 'embers', motion: 'full' },
+  obsidian: { colors: { background: '#080610', surface: '#110c1e', surface2: '#19112b', border: '#2c2147', foreground: '#f2edff', muted: '#9588b8', primary: '#8b5cf6', accent: '#22d3ee', success: '#34d399', warning: '#fbbf24', danger: '#fb7185' }, radius: '0.75rem', cursor: 'default', particles: 'embers', motion: 'full' },
 };
 
 interface ThemeCtx {

@@ -2,7 +2,6 @@ import { Controller, Get, Post, Delete, Body, Param, Req, UseGuards } from '@nes
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { IntegrationsService } from './integrations.service';
 import { CloudflareService } from './cloudflare.service';
-import { SavePlayitDto } from './dto/save-playit.dto';
 import { SaveCloudflareDto } from './dto/save-cloudflare.dto';
 import { CloudflareDnsDto } from './dto/cloudflare-dns.dto';
 
@@ -13,17 +12,10 @@ export class IntegrationsController {
 
   @Get(':provider')
   async get(@Req() req: any, @Param('provider') provider: string) {
-    return this.svc.get(req.user.sub, provider);
-  }
-
-  @Post('playit')
-  savePlayit(@Req() req: any, @Body() body: SavePlayitDto) {
-    return this.svc.save(req.user.sub, 'playit', body.secretKey);
-  }
-
-  @Delete('playit')
-  removePlayit(@Req() req: any) {
-    return this.svc.remove(req.user.sub, 'playit');
+    // Never return stored credentials. Only connection metadata leaves the API.
+    const rec = await this.svc.get(req.user.sub, provider);
+    if (!rec) return null;
+    return { id: rec.id, provider: rec.provider, connected: true, createdAt: rec.createdAt, updatedAt: rec.updatedAt };
   }
 
   @Post('cloudflare')
