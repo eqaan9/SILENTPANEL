@@ -212,6 +212,35 @@ func collectPlayitStatus(localPort int) map[string]any {
 	}
 
 	lines := tailContainerLogs(cid, 250)
+	parsed := interpretPlayitLogs(lines)
+	if parsed.authError != "" {
+		res["authError"] = parsed.authError
+		res["configurationError"] = true
+		return res
+	}
+	if parsed.connected {
+		res["connected"] = true
+		res["tunnelCount"] = parsed.tunnelCount
+		return res
+	}
+	if parsed.errorLine != "" {
+		res["error"] = parsed.errorLine
+	}
+	return res
+}
+
+type playitLogResult struct {
+	connected   bool
+	tunnelCount int
+	authError   string
+	errorLine   string
+}
+
+// interpretPlayitLogs decides the agent state from real container log lines.
+// A later authentication failure overrides an older connected line. Online is
+// reported only when the current log tail contains a connected marker.
+func interpretPlayitLogs(lines []string) playitLogResult {
+	out := playitLogResult{}
 	lastConnected := -1
 	connectedLine := ""
 	for i, line := range lines {
@@ -236,32 +265,30 @@ func collectPlayitStatus(localPort int) map[string]any {
 		}
 	}
 	if authLine != "" {
-		res["authError"] = trimLogLine(authLine)
-		res["configurationError"] = true
-		return res
+		out.authError = trimLogLine(authLine)
+		return out
 	}
 	if lastConnected >= 0 {
-		res["connected"] = true
+		out.connected = true
 		if idx := strings.Index(connectedLine, "tunnel_count="); idx >= 0 {
 			rest := connectedLine[idx+len("tunnel_count="):]
 			fields := strings.Fields(rest)
 			if len(fields) > 0 {
 				if n, err := strconv.Atoi(strings.TrimSpace(fields[0])); err == nil {
-					res["tunnelCount"] = n
+					out.tunnelCount = n
 				}
 			}
 		}
-		return res
+		return out
 	}
-
 	for i := len(lines) - 1; i >= 0; i-- {
 		low := strings.ToLower(lines[i])
 		if strings.Contains(low, "error") || strings.Contains(low, "failed") {
-			res["error"] = trimLogLine(lines[i])
+			out.errorLine = trimLogLine(lines[i])
 			break
 		}
 	}
-	return res
+	return out
 }
 
 func playitStatusHandler(w http.ResponseWriter, r *http.Request) {

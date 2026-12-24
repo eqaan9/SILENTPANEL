@@ -47,3 +47,4 @@ describe('Files e2e', () => {
     expect([404, 500]).toContain(res.status);
   });
 });
+export {};

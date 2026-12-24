@@ -114,8 +114,10 @@ Do not mark the integration complete until all steps pass on real hardware.
 - `npm run lint --workspace=@silentpanel/api` — passed.
 - `npm run lint --workspace=@silentpanel/web` — passed.
 - `NEXT_PUBLIC_API_URL=/api/v1 npm run build` — passed.
-- Go agent (Go 1.26.0): `go build ./...`, `go vet ./...`, `go test ./...` and `gofmt` — passed.
-- Live database migration, running the compiled agent on a Docker host, Docker agent installation, real Playit claim, external client join, node reboot: **not run** in this workspace.
+- Go agent (Go 1.26.0): `go build ./...`, `go vet ./...`, `go test ./...` and `gofmt` — passed. Unit tests cover Playit log parsing (connected, tunnel count, auth errors), secret file permissions, and Minecraft ping packet helpers.
+- Database migrations `20261223120000_platform_upgrade` and `20261224090000_playit_nodes` applied to the local PostgreSQL database.
+- API e2e tests (Jest, 9 suites, 35 tests) passed against the local API and PostgreSQL. See `docs/TESTING.md` for setup and coverage. This includes tunnel auth/ownership checks, offline and Bedrock diagnostics, secret non-exposure, confirm-required removal and unrelated tunnel preservation.
+- Live Playit node steps (running the compiled agent on a Docker host, Docker agent installation, real Playit claim, external client join, node reboot, real tunnel verification): **not run** in this workspace. Docker socket access was denied to the current user, there is no Playit account/secret key and no public node without IPv4. Items 1-12 above remain open.
 
 ## Troubleshooting
 

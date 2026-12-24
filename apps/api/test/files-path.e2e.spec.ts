@@ -37,3 +37,4 @@ describe('Files path e2e', () => {
     expect([400, 403, 404]).toContain(res.status);
   });
 });
+export {};

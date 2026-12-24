@@ -38,3 +38,4 @@ describe('Marketplace e2e', () => {
     expect(res.status).toBe(400);
   });
 });
+export {};

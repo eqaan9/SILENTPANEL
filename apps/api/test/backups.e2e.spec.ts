@@ -28,3 +28,4 @@ describe('Backups e2e', () => {
     expect(res.status).toBe(404);
   });
 });
+export {};

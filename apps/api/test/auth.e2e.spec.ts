@@ -26,3 +26,4 @@ describe('Auth e2e', () => {
     expect(data.accessToken).toBeTruthy();
   });
 });
+export {};

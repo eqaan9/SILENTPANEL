@@ -35,3 +35,4 @@ describe('Ownership e2e', () => {
     expect([403, 404]).toContain(res.status);
   });
 });
+export {};

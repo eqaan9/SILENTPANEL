@@ -29,3 +29,4 @@ describe('Themes e2e', () => {
     expect(data.length).toBeGreaterThan(0);
   });
 });
+export {};

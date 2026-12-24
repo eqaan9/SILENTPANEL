@@ -64,3 +64,4 @@ describe('Domains e2e', () => {
     await fetch(`${BASE}/domains/${d.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${aliceToken}` } });
   });
 });
+export {};
