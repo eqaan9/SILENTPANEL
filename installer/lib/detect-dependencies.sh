@@ -90,7 +90,7 @@ detect_install_state() {
   line "Node dependencies" "$([ -d "$APP_DIR/node_modules" ] && echo installed || echo missing)"
   line "Prisma client" "$(prisma_client_generated && echo generated || echo missing)"
   line "API build" "$([ -f "$APP_DIR/apps/api/dist/main.js" ] && echo present || echo missing)"
-  line "Web build" "$([ -f "$APP_DIR/apps/web/.next/BUILD_ID" ] && echo present || echo missing)"
+  line "Web build" "$([ -f "$APP_DIR/apps/web/dist/index.html" ] && echo present || echo missing)"
   line "API service" "$(service_status_label silentpanel-api)"
   line "Web service" "$(service_status_label silentpanel-web)"
   line "Nginx" "$(service_status_label nginx)"

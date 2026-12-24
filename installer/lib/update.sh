@@ -79,13 +79,13 @@ run_update() {
   fi
 
   section "Build"
-  if ! (cd "$app_dir" && NEXT_PUBLIC_API_URL=/api/v1 npm run build); then
+  if ! (cd "$app_dir" && VITE_API_BASE_URL=/api/v1 NEXT_PUBLIC_API_URL=/api/v1 npm run build); then
     err "Build failed. Services were not restarted."
-    info "Recovery: cd ${app_dir} && git reset --hard ${prev_commit} && NEXT_PUBLIC_API_URL=/api/v1 npm run build"
+    info "Recovery: cd ${app_dir} && git reset --hard ${prev_commit} && VITE_API_BASE_URL=/api/v1 NEXT_PUBLIC_API_URL=/api/v1 npm run build"
     die "Update failed at build step. Previous config backup: ${cfg_backup}"
   fi
   [ -f "$app_dir/apps/api/dist/main.js" ] || die "API build output missing"
-  [ -f "$app_dir/apps/web/.next/BUILD_ID" ] || die "Web build output missing"
+  [ -f "$app_dir/apps/web/dist/index.html" ] || die "Web build output missing"
   ok "Build completed"
 
   section "Restart and verify"

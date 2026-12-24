@@ -95,7 +95,7 @@ show_status() {
     echo "  Redis          : not responding"
   fi
   echo "  API build      : $([ -f "$app_dir/apps/api/dist/main.js" ] && echo present || echo missing)"
-  echo "  Web build      : $([ -f "$app_dir/apps/web/.next/BUILD_ID" ] && echo present || echo missing)"
+  echo "  Web build      : $([ -f "$app_dir/apps/web/dist/index.html" ] && echo present || echo missing)"
   echo "  Prisma Client  : $(prisma_client_generated && echo generated || echo missing)"
   echo ""
   local cf_bin="missing" cf_token="not stored"

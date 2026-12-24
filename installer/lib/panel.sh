@@ -65,6 +65,7 @@ write_app_env() {
   env_set REDIS_URL "$REDIS_URL" "$env_file"
   env_set PORT "3001" "$env_file"
   env_set NEXT_PUBLIC_API_URL "/api/v1" "$env_file"
+  env_set VITE_API_BASE_URL "/api/v1" "$env_file"
   env_set WEB_ORIGIN "$WEB_ORIGIN_VALUE" "$env_file"
   chmod 600 "$env_file"
   ok "Environment file prepared (${env_file}, mode 600)"
@@ -324,13 +325,13 @@ run_panel() {
   fi
 
   log "Building shared package, API and web frontend (memory: ${NODE_OPTIONS})"
-  if ! (cd "$APP_DIR" && NEXT_PUBLIC_API_URL=/api/v1 npm run build); then
+  if ! (cd "$APP_DIR" && VITE_API_BASE_URL=/api/v1 NEXT_PUBLIC_API_URL=/api/v1 npm run build); then
     err "Build failed."
     info "On low-memory VPS, enable swap and run the installer again, or run 'silentpanel repair'."
     die "Build failed. No services were started."
   fi
   [ -f "$APP_DIR/apps/api/dist/main.js" ] || die "API build output missing: apps/api/dist/main.js"
-  [ -f "$APP_DIR/apps/web/.next/BUILD_ID" ] || die "Web build output missing: apps/web/.next/BUILD_ID"
+  [ -f "$APP_DIR/apps/web/dist/index.html" ] || die "Web build output missing: apps/web/dist/index.html"
   ok "Build completed"
 
   ensure_service_user

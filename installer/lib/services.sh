@@ -43,14 +43,16 @@ write_panel_env_files() {
     printf 'PORT=3000\n'
     printf 'WEB_ORIGIN=%s\n' "$web_origin"
     printf 'NEXT_PUBLIC_API_URL=%s\n' "$next_public"
+    printf 'VITE_API_BASE_URL=%s\n' "$next_public"
   } >"${SILENTPANEL_DIR:-/etc/silentpanel}/web.env"
 
   chown root:"$SERVICE_USER" "${SILENTPANEL_DIR:-/etc/silentpanel}/api.env" "${SILENTPANEL_DIR:-/etc/silentpanel}/web.env"
   chmod 640 "${SILENTPANEL_DIR:-/etc/silentpanel}/api.env" "${SILENTPANEL_DIR:-/etc/silentpanel}/web.env"
   umask 022
 
-  # Build-time env for Next.js. The browser calls /api/v1 on the same origin.
-  printf 'NEXT_PUBLIC_API_URL=%s\n' "$next_public" >"$APP_DIR/apps/web/.env.production"
+  # Build-time env for Vite. The browser calls /api/v1 on the same origin.
+  printf 'VITE_API_BASE_URL=%s\n' "$next_public" >"$APP_DIR/apps/web/.env.production"
+  printf 'NEXT_PUBLIC_API_URL=%s\n' "$next_public" >>"$APP_DIR/apps/web/.env.production"
   chown "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/apps/web/.env.production" 2>/dev/null || true
   chmod 640 "$APP_DIR/apps/web/.env.production"
 }
@@ -98,7 +100,7 @@ WorkingDirectory=${APP_DIR}/apps/web
 Environment=NODE_ENV=production
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 EnvironmentFile=/etc/silentpanel/web.env
-ExecStart=${npm_bin} run start
+ExecStart=${npm_bin} run preview
 Restart=always
 RestartSec=5
 StandardOutput=journal

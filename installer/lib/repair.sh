@@ -79,7 +79,7 @@ run_repair() {
     fi
   fi
 
-  if [ -f "$app_dir/apps/api/dist/main.js" ] && [ -f "$app_dir/apps/web/.next/BUILD_ID" ]; then
+  if [ -f "$app_dir/apps/api/dist/main.js" ] && [ -f "$app_dir/apps/web/dist/index.html" ]; then
     repair_check "API and web build output present" ok
   else
     repair_check "Build output missing (API or web)" fail
@@ -191,9 +191,9 @@ run_repair() {
       [ -f /tmp/sp_mig_status ] && rm -f /tmp/sp_mig_status
     fi
   fi
-  if [ "$REPAIR_BUILD" -eq 1 ] || [ ! -f "$app_dir/apps/api/dist/main.js" ] || [ ! -f "$app_dir/apps/web/.next/BUILD_ID" ]; then
+  if [ "$REPAIR_BUILD" -eq 1 ] || [ ! -f "$app_dir/apps/api/dist/main.js" ] || [ ! -f "$app_dir/apps/web/dist/index.html" ]; then
     log "Rebuilding applications"
-    (cd "$app_dir" && NEXT_PUBLIC_API_URL=/api/v1 npm run build) || die "Build failed during repair"
+    (cd "$app_dir" && VITE_API_BASE_URL=/api/v1 NEXT_PUBLIC_API_URL=/api/v1 npm run build) || die "Build failed during repair"
   fi
 
   ensure_service_user
