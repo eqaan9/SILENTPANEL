@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Query, Param, Body, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Query, Param, Body, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { MarketplaceService } from './marketplace.service';
 import { InstallMarketplaceDto } from './dto/install.dto';
@@ -38,5 +38,15 @@ export class MarketplaceController {
   @Get('servers/:id/installed-mods')
   mods(@Param('id') id: string, @Req() req: any) {
     return this.svc.installedMods(id, req.user.sub, this.admin(req));
+  }
+
+  @Delete('servers/:id/installed-plugins/:recordId')
+  uninstallPlugin(@Param('id') id: string, @Param('recordId') recordId: string, @Req() req: any) {
+    return this.svc.uninstall(id, 'plugin', recordId, req.user.sub, this.admin(req));
+  }
+
+  @Delete('servers/:id/installed-mods/:recordId')
+  uninstallMod(@Param('id') id: string, @Param('recordId') recordId: string, @Req() req: any) {
+    return this.svc.uninstall(id, 'mod', recordId, req.user.sub, this.admin(req));
   }
 }

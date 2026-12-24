@@ -1,14 +1,24 @@
-import Link from 'next/link';
+'use client';
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { useAuth } from '@/lib/auth';
+import { LogoMark } from '@/components/Logo';
 
-export default function Home() {
+export default function HomePage() {
+  const { token, user, loading } = useAuth();
+  const router = useRouter();
+  useEffect(() => {
+    if (loading) return;
+    if (!token || !user) router.replace('/login');
+    else if (user.role === 'owner' || user.role === 'administrator') router.replace('/admin');
+    else router.replace('/dashboard');
+  }, [loading, token, user, router]);
   return (
-    <main className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center gap-4">
-      <h1 className="text-5xl font-bold text-primary">SILENTPANEL</h1>
-      <p className="text-foreground/60">Minecraft hosting platform</p>
-      <div className="flex gap-3">
-        <Link href="/login" className="bg-primary px-4 py-2 rounded text-white">Login</Link>
-        <Link href="/register" className="border border-white/20 px-4 py-2 rounded">Register</Link>
+    <div className="sp-env min-h-screen grid place-items-center">
+      <div className="text-center">
+        <LogoMark size={48} className="mx-auto mb-3" />
+        <div className="text-sm text-muted">Loading SILENTPANEL…</div>
       </div>
-    </main>
+    </div>
   );
 }

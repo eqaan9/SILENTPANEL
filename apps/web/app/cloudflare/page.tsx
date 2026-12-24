@@ -1,98 +1,88 @@
 'use client';
 import { useEffect, useState } from 'react';
-import Sidebar from '@/components/Sidebar';
-import { useAuth } from '@/lib/auth';
+import AppShell, { useRequireAuth } from '@/components/AppShell';
+import { Card, Empty, ErrorNote, Field, Notice, PageHeader, Spinner, Table } from '@/components/ui';
 import { api } from '@/lib/api';
 
-export default function CloudflarePage() {
-  const { token } = useAuth();
+export default function CloudflarePlayerPage() {
+  const { loading, isAdmin } = useRequireAuth();
+  const [connected, setConnected] = useState<boolean | null>(null);
   const [cfToken, setCfToken] = useState('');
   const [zones, setZones] = useState<any[]>([]);
   const [zoneId, setZoneId] = useState('');
   const [records, setRecords] = useState<any[]>([]);
-  const [type, setType] = useState('A');
-  const [name, setName] = useState('');
-  const [content, setContent] = useState('');
-  const [ttl, setTtl] = useState(300);
+  const [err, setErr] = useState('');
+  const [status, setStatus] = useState('');
+  const [form, setForm] = useState({ type: 'A', name: '', content: '', ttl: 300 });
 
   const loadZones = async () => {
-    if (!token) return;
-    try {
-      const data = await api<any[]>('/integrations/cloudflare/zones', { headers: { Authorization: `Bearer ${token}` } });
-      setZones(data);
-      if (data.length && !zoneId) setZoneId(data[0].id);
-    } catch {}
+    try { const z = await api<any[]>('/integrations/cloudflare/zones'); setZones(z); if (z.length) setZoneId((v) => v || z[0].id); setConnected(true); }
+    catch { setConnected(false); }
   };
-
-  const loadRecords = async (z: string) => {
-    if (!token || !z) return;
-    const data = await api<any[]>(`/integrations/cloudflare/zones/${z}/dns`, { headers: { Authorization: `Bearer ${token}` } });
-    setRecords(data);
-  };
-
-  useEffect(() => { loadZones(); }, [token]);
-  useEffect(() => { if (zoneId) loadRecords(zoneId); }, [zoneId, token]);
+  useEffect(() => { api<any>('/integrations/cloudflare').then((r) => { if (r?.provider) loadZones(); else setConnected(false); }).catch(() => setConnected(false)); }, []);
+  useEffect(() => { if (zoneId) api<any[]>(`/integrations/cloudflare/zones/${zoneId}/dns`).then(setRecords).catch((e) => setErr(e.message)); }, [zoneId]);
+  if (loading) return null;
 
   async function connect() {
-    if (!token || !cfToken) return;
-    await api('/integrations/cloudflare', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ apiToken: cfToken }) });
-    setCfToken('');
-    loadZones();
+    setErr(''); setStatus('');
+    try { await api('/integrations/cloudflare', { method: 'POST', body: JSON.stringify({ apiToken: cfToken.trim() }) }); setCfToken(''); setStatus('Cloudflare token saved.'); await loadZones(); }
+    catch (e: any) { setErr(e.message); }
   }
-
-  async function createRecord() {
-    if (!token || !zoneId) return;
-    await api(`/integrations/cloudflare/zones/${zoneId}/dns`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ type, name, content, ttl }),
-    });
-    setName(''); setContent('');
-    loadRecords(zoneId);
-  }
-
-  async function deleteRecord(id: string) {
-    if (!token || !zoneId) return;
-    await api(`/integrations/cloudflare/zones/${zoneId}/dns/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-    loadRecords(zoneId);
+  async function addRecord() {
+    if (!zoneId || !form.name || !form.content) return;
+    setErr(''); setStatus('');
+    try { await api(`/integrations/cloudflare/zones/${zoneId}/dns`, { method: 'POST', body: JSON.stringify(form) }); setForm({ ...form, name: '', content: '' }); setStatus('DNS record created in Cloudflare.'); setRecords(await api<any[]>(`/integrations/cloudflare/zones/${zoneId}/dns`)); }
+    catch (e: any) { setErr(e.message); }
   }
 
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="flex-1 p-8">
-        <h1 className="text-2xl font-bold mb-6">Cloudflare</h1>
-        <div className="bg-surface p-4 rounded-xl mb-6 space-y-3">
-          <h2 className="font-semibold">Connect Cloudflare</h2>
-          <input className="w-full bg-background p-2 rounded" placeholder="Cloudflare API token" value={cfToken} onChange={(e) => setCfToken(e.target.value)} />
-          <button onClick={connect} className="bg-accent text-white px-4 py-2 rounded-lg">Save token</button>
-        </div>
-        <div className="bg-surface p-4 rounded-xl mb-6 space-y-3">
-          <h2 className="font-semibold">Zone</h2>
-          <select className="bg-background p-2 rounded" value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
-            {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
-          </select>
-        </div>
-        <div className="bg-surface p-4 rounded-xl mb-6 space-y-3">
-          <h2 className="font-semibold">Create DNS record</h2>
-          <select className="bg-background p-2 rounded" value={type} onChange={(e) => setType(e.target.value)}>
-            <option>A</option><option>AAAA</option><option>CNAME</option><option>TXT</option><option>MX</option>
-          </select>
-          <input className="bg-background p-2 rounded" placeholder="name" value={name} onChange={(e) => setName(e.target.value)} />
-          <input className="bg-background p-2 rounded" placeholder="content" value={content} onChange={(e) => setContent(e.target.value)} />
-          <input type="number" className="bg-background p-2 rounded" value={ttl} onChange={(e) => setTtl(Number(e.target.value))} />
-          <button onClick={createRecord} className="bg-accent text-white px-4 py-2 rounded-lg">Create</button>
-        </div>
-        <div className="space-y-2">
-          {records.map((r) => (
-            <div key={r.id} className="bg-surface p-3 rounded-xl flex justify-between">
-              <div className="text-sm">{r.type} {r.name} → {r.content} (ttl {r.ttl})</div>
-              <button onClick={() => deleteRecord(r.id)} className="text-red-400 text-sm">Delete</button>
+    <AppShell variant={isAdmin ? 'admin' : 'player'}>
+      <PageHeader title="Cloudflare" subtitle="Connect your own Cloudflare account to manage DNS for game domains." />
+      <ErrorNote error={err} />
+      {status && <div className="mb-3"><Notice tone="success">{status}</Notice></div>}
+      {connected === null ? <Spinner /> : !connected ? (
+        <div className="grid lg:grid-cols-2 gap-4">
+          <Card title="Connect Cloudflare">
+            <div className="space-y-3">
+              <Field label="Cloudflare API token" hint="Needs Zone:Read and DNS:Edit permissions."><input className="sp-input" type="password" value={cfToken} onChange={(e) => setCfToken(e.target.value)} /></Field>
+              <button className="sp-btn sp-btn-primary" disabled={!cfToken.trim()} onClick={connect}>Save token</button>
             </div>
-          ))}
-          {records.length === 0 && <p className="text-foreground/60">No records.</p>}
+          </Card>
+          <Card title="Security"><Notice>Your token is encrypted in the database and is only decrypted on the API server for Cloudflare API requests.</Notice></Card>
         </div>
-      </main>
-    </div>
+      ) : (
+        <>
+          <Card className="mb-4">
+            <div className="flex flex-wrap gap-2 items-end">
+              <div className="min-w-[240px]"><Field label="Zone"><select className="sp-input" value={zoneId} onChange={(e) => setZoneId(e.target.value)}>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select></Field></div>
+              <button className="sp-btn sp-btn-danger text-xs" onClick={async () => { if (confirm('Disconnect Cloudflare?')) { await api('/integrations/cloudflare', { method: 'DELETE' }).catch(() => {}); setConnected(false); setZones([]); setRecords([]); } }}>Disconnect</button>
+            </div>
+          </Card>
+          <Card title="Create DNS record" className="mb-4">
+            <div className="grid sm:grid-cols-5 gap-2 items-end">
+              <Field label="Type"><select className="sp-input" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>{['A', 'AAAA', 'CNAME', 'TXT', 'MX', 'SRV'].map((t) => <option key={t}>{t}</option>)}</select></Field>
+              <Field label="Name"><input className="sp-input" placeholder="play" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+              <Field label="Content"><input className="sp-input font-mono text-xs" value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} /></Field>
+              <Field label="TTL"><input className="sp-input" type="number" value={form.ttl} onChange={(e) => setForm({ ...form, ttl: +e.target.value })} /></Field>
+              <button className="sp-btn sp-btn-primary text-xs" onClick={addRecord}>Create</button>
+            </div>
+          </Card>
+          <Card title="DNS records">
+            {records.length === 0 ? <Empty title="No records in this zone" icon="☁" /> : (
+              <Table headers={['Type', 'Name', 'Content', 'Proxied', 'TTL', '']}>
+                {records.map((r) => (
+                  <tr key={r.id}>
+                    <td className="font-mono text-xs">{r.type}</td><td>{r.name}</td>
+                    <td className="font-mono text-xs truncate max-w-[240px]">{r.content}</td>
+                    <td>{r.proxied ? 'yes' : 'no'}</td><td>{r.ttl === 1 ? 'auto' : r.ttl}</td>
+                    <td className="text-right"><button className="text-xs text-danger" onClick={async () => { if (confirm('Delete record?')) { try { await api(`/integrations/cloudflare/zones/${zoneId}/dns/${r.id}`, { method: 'DELETE' }); setRecords(await api<any[]>(`/integrations/cloudflare/zones/${zoneId}/dns`)); } catch (e: any) { setErr(e.message); } } }}>Delete</button></td>
+                  </tr>
+                ))}
+              </Table>
+            )}
+          </Card>
+        </>
+      )}
+    </AppShell>
   );
 }

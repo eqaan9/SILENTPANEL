@@ -24,6 +24,11 @@ export class BackupsController {
     return this.svc.restore(backupId, req.user.sub, this.admin(req));
   }
 
+  @Post('servers/:id/backups/:backupId/verify')
+  verify(@Param('id') id: string, @Param('backupId') backupId: string, @Req() req: any) {
+    return this.svc.verify(backupId, req.user.sub, this.admin(req));
+  }
+
   @Delete('servers/:id/backups/:backupId')
   remove(@Param('id') id: string, @Param('backupId') backupId: string, @Req() req: any) {
     return this.svc.remove(backupId, req.user.sub, this.admin(req));

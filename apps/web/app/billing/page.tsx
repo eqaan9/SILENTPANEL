@@ -1,30 +1,20 @@
 'use client';
 import { useEffect, useState } from 'react';
-import Sidebar from '@/components/Sidebar';
-import { useAuth } from '@/lib/auth';
+import AppShell, { useRequireAuth } from '@/components/AppShell';
+import { Card, Notice, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 
 export default function BillingPage() {
-  const { token } = useAuth();
+  const { loading } = useRequireAuth();
   const [status, setStatus] = useState<any>(null);
-
-  useEffect(() => {
-    if (!token) return;
-    api<any>('/billing/status', { headers: { Authorization: `Bearer ${token}` } }).then(setStatus).catch(() => {});
-  }, [token]);
-
+  useEffect(() => { api<any>('/billing/status').then(setStatus).catch(() => {}); }, []);
+  if (loading) return null;
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="flex-1 p-8">
-        <h1 className="text-2xl font-bold mb-6">Billing</h1>
-        {status && (
-          <div className="bg-surface p-4 rounded-xl">
-            <div>Configured: {String(status.configured)}</div>
-            <div>Provider: {status.provider ?? 'none'}</div>
-          </div>
-        )}
-      </main>
-    </div>
+    <AppShell variant="player">
+      <PageHeader title="Billing" subtitle="Plan and billing information." />
+      <Card>
+        <Notice tone="warning">Billing is not active on this installation. No payment provider is connected and no charges are made. The status endpoint currently returns the raw billing state: <span className="font-mono">{status ? JSON.stringify(status) : 'unavailable'}</span>.</Notice>
+      </Card>
+    </AppShell>
   );
 }

@@ -1,80 +1,100 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import Sidebar from '@/components/Sidebar';
-import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
+import { Card, Empty, ErrorNote, Field, Notice, Spinner, Table } from '@/components/ui';
 
 export default function NetworkPage() {
   const params = useParams();
   const id = params.id as string;
-  const { token } = useAuth();
-  const [tunnels, setTunnels] = useState<any[]>([]);
+  const [allocations, setAllocations] = useState<any[]>([]);
+  const [tunnels, setTunnels] = useState<any[] | null>(null);
   const [secret, setSecret] = useState('');
+  const [hasPlayit, setHasPlayit] = useState(false);
   const [name, setName] = useState('Minecraft');
   const [port, setPort] = useState(25565);
+  const [protocol, setProtocol] = useState('tcp');
+  const [err, setErr] = useState('');
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState('');
 
-  useEffect(() => {
-    if (!token) return;
-    api<any[]>(`/servers/${id}/tunnels`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(setTunnels).catch(() => {});
-  }, [token, id]);
+  const load = async () => {
+    try {
+      setAllocations(await api<any[]>(`/servers/${id}/allocations`));
+      setTunnels(await api<any[]>(`/servers/${id}/tunnels`));
+      const p = await api<any>('/integrations/playit').catch(() => null);
+      setHasPlayit(Boolean(p?.provider));
+    } catch (e: any) { setErr(e.message); setTunnels([]); }
+  };
+  useEffect(() => { if (id) load(); }, [id]);
 
-  async function connectPlayit() {
-    if (!token || !secret) return;
-    await api('/integrations/playit', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ secretKey: secret }),
-    });
-    setSecret('');
-  }
-
-  async function createTunnel() {
-    if (!token) return;
-    const t = await api<any>(`/servers/${id}/tunnels`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ name, localPort: port, protocol: 'tcp' }),
-    });
-    setTunnels((prev) => [t, ...prev]);
-  }
-
-  async function removeTunnel(tid: string) {
-    if (!token) return;
-    await api(`/tunnels/${tid}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-    setTunnels((prev) => prev.filter((t) => t.id !== tid));
+  async function act(label: string, fn: () => Promise<any>) {
+    setBusy(label); setErr(''); setStatus('');
+    try { await fn(); } catch (e: any) { setErr(e.message); }
+    finally { setBusy(''); await load(); }
   }
 
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="flex-1 p-8">
-        <h1 className="text-2xl font-bold mb-6">Network / Tunnels</h1>
-        <div className="bg-surface p-4 rounded-xl mb-6 space-y-3">
-          <h2 className="font-semibold">Connect Playit</h2>
-          <input className="w-full bg-background p-2 rounded" placeholder="Playit agent secret key" value={secret} onChange={(e) => setSecret(e.target.value)} />
-          <button onClick={connectPlayit} className="bg-accent text-white px-4 py-2 rounded-lg">Save key</button>
-        </div>
-        <div className="bg-surface p-4 rounded-xl mb-6 space-y-3">
-          <h2 className="font-semibold">Create tunnel</h2>
-          <input className="bg-background p-2 rounded" value={name} onChange={(e) => setName(e.target.value)} />
-          <input type="number" className="bg-background p-2 rounded" value={port} onChange={(e) => setPort(Number(e.target.value))} />
-          <button onClick={createTunnel} className="bg-accent text-white px-4 py-2 rounded-lg">Create</button>
-        </div>
-        <div className="space-y-3">
-          {tunnels.map((t) => (
-            <div key={t.id} className="bg-surface p-4 rounded-xl flex justify-between">
-              <div>
-                <div className="font-semibold">{t.hostname}:{t.port}</div>
-                <div className="text-sm text-foreground/60">local:{t.localPort} — {t.status}</div>
-              </div>
-              <button onClick={() => removeTunnel(t.id)} className="text-red-400">Delete</button>
+    <div className="grid lg:grid-cols-2 gap-4">
+      <Card title="Server allocations" subtitle="Ports assigned to this server by the node.">
+        {allocations.length === 0 ? <Empty title="No allocations" hint="An administrator must assign an allocation on the same node." icon="⇄" /> : (
+          <Table headers={['Address', 'Port', 'Alias', 'Role']}>
+            {allocations.map((a) => (
+              <tr key={a.id}>
+                <td className="font-mono text-xs">{a.ip}</td>
+                <td className="tabular-nums font-semibold">{a.port}</td>
+                <td>{a.alias || '—'}</td>
+                <td>{a.primary ? <span className="sp-badge sp-badge-primary">primary</span> : <span className="sp-badge">extra</span>}</td>
+              </tr>
+            ))}
+          </Table>
+        )}
+        <div className="mt-3"><Notice>Connect to your server with the primary address shown above. Extra ports can be used for voice chat or additional services.</Notice></div>
+      </Card>
+
+      <div className="space-y-4">
+        <Card title="Playit tunnel" subtitle="Expose your server without port forwarding. Requires a Playit agent secret key from playit.gg.">
+          <div className="space-y-3">
+            <ErrorNote error={err} />
+            {status && <Notice tone="success">{status}</Notice>}
+            <div className="flex items-center gap-2 text-xs">
+              <span className={`w-2 h-2 rounded-full ${hasPlayit ? 'bg-success' : 'bg-muted'}`} />
+              <span className="text-muted">{hasPlayit ? 'Playit secret key saved for your account.' : 'No Playit key saved yet.'}</span>
+              {hasPlayit && <button className="text-danger ml-auto" onClick={() => act('playit', async () => { await api('/integrations/playit', { method: 'DELETE' }); setStatus('Playit key removed.'); })}>Remove key</button>}
             </div>
-          ))}
-          {tunnels.length === 0 && <p className="text-foreground/60">No tunnels.</p>}
-        </div>
-      </main>
+            <Field label="Playit agent secret key"><input className="sp-input" type="password" placeholder="Paste secret key" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
+            <button disabled={!secret || !!busy} className="sp-btn sp-btn-ghost text-xs" onClick={() => act('playit-save', async () => { await api('/integrations/playit', { method: 'POST', body: JSON.stringify({ secretKey: secret }) }); setSecret(''); setStatus('Playit key saved securely.'); })}>Save key</button>
+          </div>
+        </Card>
+        <Card title="Create tunnel" subtitle="A tunnel is created through the Playit API with your saved key.">
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Name"><input className="sp-input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+            <Field label="Local port"><input className="sp-input" type="number" value={port} onChange={(e) => setPort(Number(e.target.value))} /></Field>
+            <Field label="Protocol">
+              <select className="sp-input" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
+                <option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option>
+              </select>
+            </Field>
+            <div className="flex items-end"><button disabled={!hasPlayit || !!busy} className="sp-btn sp-btn-primary text-xs w-full" onClick={() => act('tunnel', async () => { await api(`/servers/${id}/tunnels`, { method: 'POST', body: JSON.stringify({ name, localPort: port, protocol }) }); setStatus('Tunnel created.'); })}>Create tunnel</button></div>
+          </div>
+          {!hasPlayit && <div className="mt-2 text-[11px] text-muted">Save a Playit key first.</div>}
+        </Card>
+        <Card title="Active tunnels">
+          {tunnels === null ? <Spinner /> : tunnels.length === 0 ? <Empty title="No tunnels" hint="Create a Playit tunnel to get a public hostname." icon="⇌" /> : (
+            <div className="space-y-2">
+              {tunnels.map((t) => (
+                <div key={t.id} className="sp-card-2 p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold font-mono">{t.hostname}:{t.port}</div>
+                    <div className="text-[11px] text-muted">local:{t.localPort} · <span className="capitalize">{t.status}</span> · {t.provider}</div>
+                  </div>
+                  <button className="text-xs text-danger" onClick={() => act('tunnel-del', async () => { await api(`/tunnels/${t.id}`, { method: 'DELETE' }); setStatus('Tunnel deleted.'); })}>Delete</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { Controller, Post, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiService } from './ai.service';
 import { ChatDto } from './dto/chat.dto';
@@ -8,8 +8,13 @@ import { ChatDto } from './dto/chat.dto';
 export class AiController {
   constructor(private readonly svc: AiService) {}
 
+  @Get('status')
+  status() {
+    return this.svc.status();
+  }
+
   @Post('chat')
-  chat(@Body() body: ChatDto) {
-    return this.svc.chat(body.message);
+  chat(@Req() req: any, @Body() body: ChatDto & { serverId?: string }) {
+    return this.svc.chat(body.message, body.serverId, req.user.sub);
   }
 }

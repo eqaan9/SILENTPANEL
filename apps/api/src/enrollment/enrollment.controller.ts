@@ -1,13 +1,14 @@
 import { Controller, Post, Get, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { EnrollmentService } from './enrollment.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { AdminGuard } from '../auth/admin.guard';
 
 @Controller('enrollment')
 export class EnrollmentController {
   constructor(private readonly svc: EnrollmentService) {}
 
   @Post('tokens')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   createToken(@Req() req: any, @Body() body: { expiresInMinutes?: number; nodeId?: string }) {
     return this.svc.createToken(req.user.sub, body?.expiresInMinutes, body?.nodeId);
   }

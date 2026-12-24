@@ -1,54 +1,85 @@
 'use client';
 import { useEffect, useState } from 'react';
-import Sidebar from '@/components/Sidebar';
-import { useAuth } from '@/lib/auth';
+import AppShell, { useRequireAuth } from '@/components/AppShell';
+import { Card, ErrorNote, Notice, PageHeader, Spinner, Toggle } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useTheme } from '@/components/ThemeProvider';
 
 export default function ThemesPage() {
-  const { token } = useAuth();
-  const [themes, setThemes] = useState<any[]>([]);
-  const [active, setActive] = useState<any>(null);
+  const { token, loading } = useRequireAuth();
+  const { applyTheme, refresh: refreshTheme, prefs, setPrefs } = useTheme();
+  const [themes, setThemes] = useState<any[] | null>(null);
+  const [activeSlug, setActiveSlug] = useState('');
+  const [err, setErr] = useState('');
 
   const load = async () => {
     if (!token) return;
-    const ts = await api<any[]>('/themes', { headers: { Authorization: `Bearer ${token}` } });
-    setThemes(ts);
-    const me = await api<any>('/users/me/theme', { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
-    setActive(me);
+    try {
+      const ts = await api<any[]>('/themes');
+      setThemes(ts);
+      const me = await api<any>('/users/me/theme').catch(() => null);
+      const slug = me?.theme?.slug || '';
+      setActiveSlug(slug);
+      if (me?.theme) applyTheme(me.theme.slug, me.theme.manifest);
+    } catch (e: any) { setErr(e.message); setThemes([]); }
   };
   useEffect(() => { load(); }, [token]);
 
-  async function install(id: string) {
+  async function activate(t: any) {
     if (!token) return;
-    await api('/themes/install', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ themeId: id }) });
-    load();
+    setErr('');
+    try {
+      await api(`/themes/${t.id}/activate`, { method: 'POST' });
+      setActiveSlug(t.slug);
+      applyTheme(t.slug, t.manifest);
+      await refreshTheme();
+    } catch (e: any) { setErr(e.message); }
   }
 
-  async function activate(id: string) {
-    if (!token) return;
-    await api(`/themes/${id}/activate`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-    load();
-  }
-
+  if (loading) return null;
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="flex-1 p-8">
-        <h1 className="text-2xl font-bold mb-6">Themes</h1>
-        {active && <p className="mb-4 text-sm">Active: {active.theme?.name}</p>}
-        <div className="grid grid-cols-2 gap-4">
-          {themes.map((t) => (
-            <div key={t.id} className="bg-surface p-4 rounded-xl space-y-2">
-              <div className="font-semibold">{t.name}</div>
-              <div className="text-xs text-foreground/60">{t.author} — v{t.version}</div>
-              <div className="flex gap-2">
-                <button onClick={() => install(t.id)} className="text-sm underline">Install</button>
-                <button onClick={() => activate(t.id)} className="text-sm text-accent">Activate</button>
-              </div>
-            </div>
-          ))}
+    <AppShell variant="player">
+      <PageHeader title="Themes" subtitle="Pick a theme for your player panel. The active theme is saved to your account." />
+      <ErrorNote error={err} />
+      <Card title="Effects & accessibility" className="mb-4">
+        <div className="flex flex-wrap gap-5">
+          <Toggle checked={prefs.swordCursor} onChange={(v) => setPrefs({ swordCursor: v })} label="Minecraft sword cursor" />
+          <Toggle checked={prefs.particles} onChange={(v) => setPrefs({ particles: v })} label="Ambient particles" />
+          <Toggle checked={prefs.reducedMotion} onChange={(v) => setPrefs({ reducedMotion: v })} label="Reduce motion" />
         </div>
-      </main>
-    </div>
+        <div className="mt-3"><Notice>Effects turn off automatically on small screens and when your system asks for reduced motion. Theme settings are stored in your account.</Notice></div>
+      </Card>
+      {themes === null ? <Spinner /> : (
+        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {themes.map((t) => {
+            const c = t.manifest?.colors ?? {};
+            const active = t.slug === activeSlug;
+            return (
+              <div key={t.id} className={`sp-card overflow-hidden ${active ? 'ring-2 ring-primary' : ''}`}>
+                <div className="h-28 p-4 sp-pixel-panel flex items-end" style={{ background: `linear-gradient(135deg, ${c.background ?? '#080b12'}, ${c.surface ?? '#0f141f'} 55%, ${c.primary ?? '#7c5cff'}44)` }}>
+                  <div className="flex items-center gap-2">
+                    <span className="w-7 h-7 rounded-lg border" style={{ background: c.primary, borderColor: c.border }} />
+                    <span className="w-7 h-7 rounded-lg border" style={{ background: c.accent, borderColor: c.border }} />
+                    <span className="w-7 h-7 rounded-lg border" style={{ background: c.surface2, borderColor: c.border }} />
+                    <span className="text-xs font-bold px-2 py-1 rounded" style={{ background: c.surface, color: c.foreground }}>Aa</span>
+                  </div>
+                </div>
+                <div className="p-4">
+                  <div className="flex items-center justify-between">
+                    <div className="font-semibold">{t.name}</div>
+                    {t.featured && <span className="sp-badge sp-badge-primary">featured</span>}
+                  </div>
+                  <div className="text-xs text-muted mt-1">{t.manifest?.description || t.author || 'Theme'}</div>
+                  <div className="flex items-center justify-between mt-3">
+                    <span className="text-[11px] text-muted">v{t.version} · {t.manifest?.particles ?? 'none'} particles</span>
+                    <button onClick={() => activate(t)} disabled={active} className={`sp-btn text-xs ${active ? 'sp-btn-success' : 'sp-btn-primary'}`}>{active ? 'Active' : 'Activate'}</button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </AppShell>
   );
 }

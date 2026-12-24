@@ -200,4 +200,24 @@ export class MarketplaceService {
     await this.server(serverId, userId, isAdmin);
     return prisma.installedMod.findMany({ where: { serverId }, orderBy: { installedAt: 'desc' } });
   }
+
+  async uninstall(serverId: string, kind: 'plugin' | 'mod', recordId: string, userId: string, isAdmin: boolean) {
+    const s = await this.server(serverId, userId, isAdmin);
+    const rec: any = kind === 'plugin'
+      ? await prisma.installedPlugin.findUnique({ where: { id: recordId } })
+      : await prisma.installedMod.findUnique({ where: { id: recordId } });
+    if (!rec || rec.serverId !== serverId) throw new NotFoundException('Installed item not found');
+    const dir = kind === 'plugin' ? '/plugins' : '/mods';
+    if (rec.name && /^[A-Za-z0-9._-]+$/.test(rec.name)) {
+      try {
+        if (!s.containerId) throw new Error('Server container is not created yet');
+        await this.agent.fileDelete(s.nodeId, serverId, `${dir}/${rec.name}`);
+      } catch (e: any) {
+        throw new BadRequestException(`Could not delete the file from the server: ${e?.message ?? e}`);
+      }
+    }
+    if (kind === 'plugin') await prisma.installedPlugin.delete({ where: { id: recordId } });
+    else await prisma.installedMod.delete({ where: { id: recordId } });
+    return { ok: true };
+  }
 }

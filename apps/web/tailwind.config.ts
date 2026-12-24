@@ -1,14 +1,24 @@
 import type { Config } from 'tailwindcss';
 
 const config: Config = {
-  content: ['./app/**/*.{ts,tsx}', './components/**/*.{ts,tsx}'],
+  content: ['./app/**/*.{ts,tsx}', './components/**/*.{ts,tsx}', './lib/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        background: '#0a0e1a',
-        surface: '#121826',
-        primary: '#7c3aed',
-        accent: '#22d3ee',
+        background: 'var(--background)',
+        surface: 'var(--surface)',
+        surface2: 'var(--surface2)',
+        border: 'var(--border)',
+        foreground: 'var(--foreground)',
+        muted: 'var(--muted)',
+        primary: 'var(--primary)',
+        accent: 'var(--accent)',
+        success: 'var(--success)',
+        warning: 'var(--warning)',
+        danger: 'var(--danger)',
+      },
+      borderRadius: {
+        DEFAULT: 'var(--radius)',
       },
     },
   },

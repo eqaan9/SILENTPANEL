@@ -42,6 +42,11 @@ export class DomainsController {
     return this.svc.addDnsRecord(id, req.user.sub, req.user?.role, body);
   }
 
+  @Delete(':id/dns-records/:recordId')
+  deleteDns(@Param('id') id: string, @Param('recordId') recordId: string, @Req() req: any) {
+    return this.svc.deleteDnsRecord(id, recordId, req.user.sub, req.user?.role);
+  }
+
   @Post(':id/verify')
   verify(@Param('id') id: string, @Req() req: any) {
     return this.svc.verify(id, req.user.sub, req.user?.role);

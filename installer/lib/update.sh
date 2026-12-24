@@ -73,6 +73,10 @@ run_update() {
   if ! run_migrations; then
     die "Migration failed. No destructive reset was run. Previous commit: ${prev_commit}. Config backup: ${cfg_backup}"
   fi
+  # Seed roles, permissions, themes and default settings without touching existing data.
+  if ! (cd "$app_dir" && DATABASE_URL="$db_url" node scripts/bootstrap-admin.js >/dev/null); then
+    warn "Platform seed step failed; existing data is intact. Check scripts/bootstrap-admin.js output."
+  fi
 
   section "Build"
   if ! (cd "$app_dir" && NEXT_PUBLIC_API_URL=/api/v1 npm run build); then

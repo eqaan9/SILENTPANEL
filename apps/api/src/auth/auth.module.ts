@@ -5,6 +5,8 @@ import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
+import { SettingsModule } from '../settings/settings.module';
+import { AuditModule } from '../audit/audit.module';
 
 export function jwtSecretFromConfig(config: ConfigService): string {
   const secret = config.get<string>('JWT_SECRET');
@@ -20,6 +22,8 @@ export function jwtSecretFromConfig(config: ConfigService): string {
 @Module({
   imports: [
     PassportModule,
+    SettingsModule,
+    AuditModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

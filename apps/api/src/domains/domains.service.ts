@@ -44,7 +44,16 @@ export class DomainsService {
 
   async addDnsRecord(id: string, userId: string, role: string | undefined, data: { type: string; name: string; value: string; ttl?: number }) {
     await this.owned(id, userId, role);
-    return prisma.dnsRecord.create({ data: { domainId: id, type: data.type, name: data.name, value: data.value, ttl: data.ttl ?? 300 } });
+    const type = String(data.type ?? '').toUpperCase();
+    if (!['A', 'AAAA', 'CNAME', 'TXT', 'MX', 'SRV'].includes(type)) throw new BadRequestException('Unsupported DNS record type');
+    if (!data.name || !data.value) throw new BadRequestException('Record name and value are required');
+    return prisma.dnsRecord.create({ data: { domainId: id, type, name: data.name, value: data.value, ttl: Math.max(30, Number(data.ttl) || 300) } });
+  }
+
+  async deleteDnsRecord(id: string, recordId: string, userId: string, role?: string) {
+    await this.owned(id, userId, role);
+    await prisma.dnsRecord.deleteMany({ where: { id: recordId, domainId: id } });
+    return { ok: true };
   }
 
   async dnsCheck(id: string, userId: string, role?: string) {

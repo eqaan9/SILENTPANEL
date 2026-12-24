@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +14,7 @@ import (
 var (
 	panelURL        = os.Getenv("PANEL_URL")
 	enrollmentToken = os.Getenv("ENROLLMENT_TOKEN")
-	agentVersion    = "0.1.0"
+	agentVersion    = "0.2.0"
 	creds           Creds
 	secretProvider  = func() string { return creds.AgentSecret }
 )
@@ -27,11 +28,11 @@ func enroll() error {
 	}
 	info := readSystemInfo()
 	body := map[string]any{
-		"token":          enrollmentToken,
-		"name":           os.Getenv("NODE_NAME"),
-		"publicAddress":  os.Getenv("PUBLIC_ADDRESS"),
-		"location":       os.Getenv("NODE_LOCATION"),
-		"agentVersion":   agentVersion,
+		"token":         enrollmentToken,
+		"name":          os.Getenv("NODE_NAME"),
+		"publicAddress": os.Getenv("PUBLIC_ADDRESS"),
+		"location":      os.Getenv("NODE_LOCATION"),
+		"agentVersion":  agentVersion,
 	}
 	if body["name"] == "" {
 		body["name"] = info.Hostname
@@ -40,13 +41,14 @@ func enroll() error {
 		body["publicAddress"] = "127.0.0.1"
 	}
 	b, _ := json.Marshal(body)
-	resp, err := http.Post(panelURL+"/enrollment/complete", "application/json", bytesReaderFrom(b))
+	resp, err := http.Post(panelURL+"/enrollment/complete", "application/json", bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("enroll failed: %s", resp.Status)
+		msg, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("enroll failed: %s %s", resp.Status, string(msg))
 	}
 	var out struct {
 		NodeID      string `json:"nodeId"`
@@ -59,48 +61,32 @@ func enroll() error {
 	return saveCreds(creds)
 }
 
-func bytesReaderFrom(b []byte) *bytesReader { return &bytesReader{data: b} }
-
-type bytesReader struct{ data []byte }
-
-func (b *bytesReader) Read(p []byte) (int, error) {
-	// simple
-	if len(b.data) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(p, b.data)
-	b.data = b.data[n:]
-	if len(b.data) == 0 {
-		return n, io.EOF
-	}
-	return n, nil
-}
-func (b *bytesReader) Close() error { return nil }
-
-
 func heartbeatLoop() {
 	for {
+		if creds.NodeID != "" {
+			info := readSystemInfo()
+			body := map[string]any{
+				"secret":       creds.AgentSecret,
+				"metrics":      info.toMetrics(),
+				"agentVersion": agentVersion,
+			}
+			b, _ := json.Marshal(body)
+			resp, err := http.Post(panelURL+"/enrollment/heartbeat/"+creds.NodeID, "application/json", bytes.NewReader(b))
+			if err != nil {
+				log.Println("heartbeat error:", err)
+			} else {
+				if resp.StatusCode >= 300 {
+					msg, _ := io.ReadAll(resp.Body)
+					log.Printf("heartbeat rejected: %s %s", resp.Status, string(msg))
+				}
+				resp.Body.Close()
+			}
+		}
 		time.Sleep(30 * time.Second)
-		if creds.NodeID == "" {
-			continue
-		}
-		info := readSystemInfo()
-		body := map[string]any{
-			"secret":  creds.AgentSecret,
-			"metrics": info.toMetrics(),
-		}
-		b, _ := json.Marshal(body)
-		resp, err := http.Post(panelURL+"/enrollment/heartbeat/"+creds.NodeID, "application/json", bytesReaderFrom(b))
-		if err != nil {
-			log.Println("heartbeat error:", err)
-			continue
-		}
-		resp.Body.Close()
 	}
 }
 
 func main() {
-	// load creds
 	if c, ok := loadCreds(); ok {
 		creds = c
 	}
@@ -112,7 +98,6 @@ func main() {
 		log.Println("docker init warning:", err)
 	}
 
-	// enroll if needed
 	if creds.NodeID == "" && enrollmentToken != "" {
 		if err := enroll(); err != nil {
 			log.Println("enrollment error:", err)
@@ -140,10 +125,18 @@ func main() {
 	mux.HandleFunc("POST /servers/{id}/kill", dockerKill)
 	mux.HandleFunc("DELETE /servers/{id}", dockerRemove)
 	mux.HandleFunc("GET /servers/{id}/stats", dockerStats)
+	mux.HandleFunc("GET /servers/{id}/state", dockerInspect)
 	mux.HandleFunc("GET /servers/{id}/logs", dockerLogs)
 	mux.HandleFunc("POST /servers/{id}/exec", dockerExec)
+	mux.HandleFunc("POST /servers/{id}/command", dockerCommand)
 
-	// file manager
+	// backups
+	mux.HandleFunc("POST /servers/{id}/backups", dockerBackup)
+	mux.HandleFunc("POST /servers/{id}/backups/restore", dockerBackupRestore)
+	mux.HandleFunc("POST /servers/{id}/backups/delete", dockerBackupDelete)
+	mux.HandleFunc("POST /servers/{id}/backups/verify", dockerBackupVerify)
+
+	// file manager (scoped to /data)
 	mux.HandleFunc("GET /servers/{id}/files", dockerFileList)
 	mux.HandleFunc("GET /servers/{id}/files/content", dockerFileRead)
 	mux.HandleFunc("PUT /servers/{id}/files/content", dockerFileWrite)

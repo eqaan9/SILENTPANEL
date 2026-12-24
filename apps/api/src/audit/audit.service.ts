@@ -17,7 +17,7 @@ export class AuditService {
         action: params.action,
         resource: params.resource,
         resourceId: params.resourceId ?? null,
-        metadata: params.metadata ?? null,
+        metadata: params.metadata ?? undefined,
         ipAddress: params.ipAddress ?? null,
       },
     });
@@ -26,13 +26,14 @@ export class AuditService {
   list(filters: { userId?: string; action?: string; resource?: string; limit?: number; offset?: number }) {
     return prisma.auditLog.findMany({
       where: {
-        userId: filters.userId,
-        action: filters.action,
-        resource: filters.resource,
+        ...(filters.userId ? { userId: filters.userId } : {}),
+        ...(filters.action ? { action: { contains: filters.action, mode: 'insensitive' } } : {}),
+        ...(filters.resource ? { resource: filters.resource } : {}),
       },
       orderBy: { createdAt: 'desc' },
-      take: filters.limit ?? 50,
+      take: Math.min(filters.limit ?? 50, 200),
       skip: filters.offset ?? 0,
+      include: { user: { select: { username: true, email: true } } },
     });
   }
 }

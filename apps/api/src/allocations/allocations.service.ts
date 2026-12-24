@@ -18,10 +18,28 @@ export class AllocationsService {
     });
   }
 
-  async get(id: string) {
-    const a = await prisma.allocation.findUnique({ where: { id } });
+  async get(id: string, userId?: string, isAdmin?: boolean) {
+    const a = await prisma.allocation.findUnique({ where: { id }, include: { server: { select: { ownerId: true, name: true } } } });
     if (!a) throw new NotFoundException('Allocation not found');
-    return a;
+    if (!isAdmin && userId && a.server && a.server.ownerId !== userId) throw new NotFoundException('Allocation not found');
+    if (!isAdmin && userId && !a.server) throw new NotFoundException('Allocation not found');
+    const { server, ...rest } = a;
+    return { ...rest, serverName: server?.name ?? null };
+  }
+
+  async setPrimary(id: string) {
+    const alloc = await prisma.allocation.findUnique({ where: { id } });
+    if (!alloc || !alloc.serverId) throw new BadRequestException('Allocation is not assigned');
+    await prisma.allocation.updateMany({ where: { serverId: alloc.serverId }, data: { primary: false } });
+    const updated = await prisma.allocation.update({ where: { id }, data: { primary: true } });
+    await prisma.server.update({ where: { id: alloc.serverId }, data: { primaryAllocationId: id } });
+    return updated;
+  }
+
+  async update(id: string, data: { alias?: string | null; primary?: boolean }) {
+    const alloc = await this.get(id);
+    if (data.primary) return this.setPrimary(id);
+    return prisma.allocation.update({ where: { id: alloc.id }, data: { ...(data.alias !== undefined ? { alias: data.alias } : {}) } });
   }
 
   async create(data: { nodeId: string; ip: string; port: number }) {
@@ -58,18 +76,33 @@ export class AllocationsService {
     }
     const server = await prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new NotFoundException('Server not found');
-    return prisma.allocation.update({
+    if (server.nodeId !== alloc.nodeId) throw new BadRequestException('Allocation and server must be on the same node');
+    const isFirst = (await prisma.allocation.count({ where: { serverId } })) === 0;
+    const updated = await prisma.allocation.update({
       where: { id },
-      data: { assigned: true, serverId },
+      data: { assigned: true, serverId, primary: isFirst },
     });
+    if (isFirst) await prisma.server.update({ where: { id: serverId }, data: { primaryAllocationId: id } });
+    return updated;
   }
 
   async unassign(id: string) {
-    await this.get(id);
-    return prisma.allocation.update({
+    const alloc = await this.get(id);
+    if (!alloc.serverId) return alloc;
+    const others = await prisma.allocation.count({ where: { serverId: alloc.serverId, id: { not: id } } });
+    if (others === 0) throw new BadRequestException('A server needs at least one allocation');
+    const updated = await prisma.allocation.update({
       where: { id },
-      data: { assigned: false, serverId: null },
+      data: { assigned: false, serverId: null, primary: false },
     });
+    if (alloc.primary) {
+      const next = await prisma.allocation.findFirst({ where: { serverId: alloc.serverId }, orderBy: { port: 'asc' } });
+      if (next) {
+        await prisma.allocation.update({ where: { id: next.id }, data: { primary: true } });
+        await prisma.server.update({ where: { id: alloc.serverId }, data: { primaryAllocationId: next.id } });
+      }
+    }
+    return updated;
   }
 
   async remove(id: string) {

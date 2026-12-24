@@ -1,13 +1,14 @@
 package main
 
 import (
-	"context"
 	"bufio"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -15,6 +16,10 @@ import (
 	"github.com/docker/docker/pkg/stdcopy"
 )
 
+const dataRoot = "/data"
+
+// sanitizePath validates a logical path inside the server data directory and
+// returns the normalized logical path (always starting with "/").
 func sanitizePath(p string) (string, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
@@ -31,17 +36,25 @@ func sanitizePath(p string) (string, error) {
 	if strings.Contains(p, "..") {
 		return "", fmt.Errorf("invalid path")
 	}
-	if !filepath.IsAbs(p) {
+	if !strings.HasPrefix(p, "/") {
 		p = "/" + p
 	}
-	p = filepath.Clean(p)
-	if strings.Contains(p, "..") || p == "" {
-		return "", fmt.Errorf("invalid path")
+	p = path.Clean(p)
+	if p == "." {
+		p = "/"
 	}
-	if !strings.HasPrefix(p, "/") {
+	if strings.Contains(p, "..") || !strings.HasPrefix(p, "/") {
 		return "", fmt.Errorf("invalid path")
 	}
 	return p, nil
+}
+
+// containerPath maps a logical path to the container's /data directory.
+func containerPath(logical string) string {
+	if logical == "/" {
+		return dataRoot
+	}
+	return filepath.Join(dataRoot, logical)
 }
 
 func execInContainer(cid string, cmd []string, stdin string) (string, string, error) {
@@ -83,12 +96,11 @@ func dockerFileList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	out, se, err := execInContainer(cid, []string{"find", p, "-mindepth", "1", "-maxdepth", "1", "-printf", "%y\t%s\t%T@\t%f\n"}, "")
-	if err != nil || (strings.TrimSpace(out) == "" && strings.TrimSpace(se) != "") {
-		// portable fallback for containers without GNU find
-		fallback, _, _ := execInContainer(cid, []string{"sh", "-c", "cd \"$1\" || exit 1; for f in * .[!.]* ..?*; do [ -e \"$f\" ] || continue; if [ -d \"$f\" ]; then printf \"d\\t0\\t0\\t%s\\n\" \"$f\"; else printf \"f\\t0\\t0\\t%s\\n\" \"$f\"; fi; done", "_", p}, "")
-		out = fallback
-		se = ""
+	cp := containerPath(p)
+	out, _, _ := execInContainer(cid, []string{"sh", "-c", "find \"$1\" -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%T@\\t%f\\n' 2>/dev/null || (cd \"$1\" 2>/dev/null && for f in * .[!.]* ..?*; do [ -e \"$f\" ] || continue; if [ -d \"$f\" ]; then printf 'd\\t0\\t0\\t%s\\n' \"$f\"; else printf 'f\\t0\\t0\\t%s\\n' \"$f\"; fi; done)", "_", cp}, "")
+	// Containers may not have GNU find; run the portable fallback directly if needed.
+	if strings.TrimSpace(out) == "" {
+		out, _, _ = execInContainer(cid, []string{"sh", "-c", "cd \"$1\" || exit 1; for f in * .[!.]* ..?*; do [ -e \"$f\" ] || continue; if [ -d \"$f\" ]; then printf 'd\\t0\\t0\\t%s\\n' \"$f\"; else printf 'f\\t0\\t0\\t%s\\n' \"$f\"; fi; done", "_", cp}, "")
 	}
 	type entry struct {
 		Name     string  `json:"name"`
@@ -97,15 +109,16 @@ func dockerFileList(w http.ResponseWriter, r *http.Request) {
 		Size     int64   `json:"size"`
 		Modified float64 `json:"modified"`
 	}
-	var entries []entry
+	entries := []entry{}
 	sc := bufio.NewScanner(strings.NewReader(out))
 	for sc.Scan() {
-		line := sc.Text()
-		fields := strings.Split(line, "\t")
+		fields := strings.Split(sc.Text(), "\t")
 		if len(fields) < 4 {
 			continue
 		}
-		e := entry{Name: fields[3], Path: filepath.Join(p, fields[3]), Size: 0, Modified: 0}
+		name := fields[3]
+		rel, _ := sanitizePath(path.Join(p, name))
+		e := entry{Name: name, Path: rel, Size: 0, Modified: 0}
 		if fields[0] == "d" {
 			e.IsDir = true
 		}
@@ -113,17 +126,9 @@ func dockerFileList(w http.ResponseWriter, r *http.Request) {
 		fmt.Sscan(fields[2], &e.Modified)
 		entries = append(entries, e)
 	}
-	if se != "" && len(entries) == 0 {
-		// maybe path invalid
-	}
 	w.Header().Set("Content-Type", "application/json")
-	// ensure non-nil
-	if entries == nil {
-		entries = []entry{}
-	}
 	json.NewEncoder(w).Encode(entries)
 }
-
 
 func dockerFileRead(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -133,20 +138,21 @@ func dockerFileRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := sanitizePath(r.URL.Query().Get("path"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if err != nil || p == "/" {
+		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
-	out, se, err := execInContainer(cid, []string{"cat", p}, "")
+	out, se, err := execInContainer(cid, []string{"sh", "-c", "test -f \"$1\" && cat \"$1\"", "_", containerPath(p)}, "")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if se != "" {
-		// still return stdout
+	if out == "" && strings.TrimSpace(se) != "" {
+		http.Error(w, se, http.StatusNotFound)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprintf(w, `{"path":%q,"content":%q}`, p, out)
+	json.NewEncoder(w).Encode(map[string]any{"path": p, "content": out})
 }
 
 func dockerFileWrite(w http.ResponseWriter, r *http.Request) {
@@ -157,36 +163,42 @@ func dockerFileWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := sanitizePath(r.URL.Query().Get("path"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if err != nil || p == "/" {
+		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
 	var body struct {
 		Content string `json:"content"`
 		Base64  string `json:"base64"`
 	}
-	// read body
-	b, _ := io.ReadAll(r.Body)
+	b, err := io.ReadAll(io.LimitReader(r.Body, 16*1024*1024))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	json.Unmarshal(b, &body)
 	content := body.Content
 	if body.Base64 != "" {
 		dec, err := base64.StdEncoding.DecodeString(body.Base64)
-		if err == nil {
-			content = string(dec)
+		if err != nil {
+			http.Error(w, "invalid base64", http.StatusBadRequest)
+			return
 		}
+		content = string(dec)
 	}
-	if len(content) > 5*1024*1024 {
+	if len(content) > 10*1024*1024 {
 		http.Error(w, "content too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	// write via cat
-	_, se, err := execInContainer(cid, []string{"sh", "-c", "cat > " + shellQuote(p)}, content)
+	cmd := "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\""
+	_, se, err := execInContainer(cid, []string{"sh", "-c", cmd, "_", containerPath(p)}, content)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if se != "" {
-		// ignore
+	if strings.TrimSpace(se) != "" {
+		http.Error(w, se, http.StatusInternalServerError)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)
@@ -204,12 +216,11 @@ func dockerFileDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
-	_, se, err := execInContainer(cid, []string{"rm", "-rf", p}, "")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	_, se, err := execInContainer(cid, []string{"rm", "-rf", containerPath(p)}, "")
+	if err != nil || strings.TrimSpace(se) != "" {
+		http.Error(w, "delete failed: "+se, http.StatusInternalServerError)
 		return
 	}
-	_ = se
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)
 }
@@ -223,15 +234,14 @@ func dockerFileMkdir(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := sanitizePath(r.URL.Query().Get("path"))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
-	_, se, err := execInContainer(cid, []string{"mkdir", "-p", p}, "")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	_, se, err := execInContainer(cid, []string{"mkdir", "-p", containerPath(p)}, "")
+	if err != nil || strings.TrimSpace(se) != "" {
+		http.Error(w, "mkdir failed: "+se, http.StatusInternalServerError)
 		return
 	}
-	_ = se
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)
 }
@@ -244,21 +254,21 @@ func dockerFileRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from, err := sanitizePath(r.URL.Query().Get("from"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if err != nil || from == "/" {
+		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
 	to, err := sanitizePath(r.URL.Query().Get("to"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if err != nil || to == "/" {
+		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
-	_, se, err := execInContainer(cid, []string{"mv", from, to}, "")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	cmd := "test ! -e \"$2\" || { echo 'destination already exists' >&2; exit 1; }; mkdir -p \"$(dirname \"$2\")\" && mv \"$1\" \"$2\""
+	_, se, err := execInContainer(cid, []string{"sh", "-c", cmd, "_", containerPath(from), containerPath(to)}, "")
+	if err != nil || strings.TrimSpace(se) != "" {
+		http.Error(w, "rename failed: "+se, http.StatusConflict)
 		return
 	}
-	_ = se
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)
 }
@@ -271,13 +281,17 @@ func dockerFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := sanitizePath(r.URL.Query().Get("path"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if err != nil || p == "/" {
+		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
-	out, _, err := execInContainer(cid, []string{"base64", "-w0", p}, "")
+	out, se, err := execInContainer(cid, []string{"sh", "-c", "test -f \"$1\" && base64 -w0 \"$1\"", "_", containerPath(p)}, "")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if strings.TrimSpace(out) == "" && strings.TrimSpace(se) != "" {
+		http.Error(w, se, http.StatusNotFound)
 		return
 	}
 	dec, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
@@ -286,7 +300,7 @@ func dockerFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", "attachment; filename="+filepath.Base(p))
+	w.Header().Set("Content-Disposition", "attachment; filename="+path.Base(p))
 	w.Write(dec)
 }
 

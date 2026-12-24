@@ -3,11 +3,146 @@
 @tailwind utilities;
 
 :root {
-  --background: #0a0e1a;
-  --foreground: #e2e8f0;
+  --background: #080b12;
+  --surface: #0f141f;
+  --surface2: #161d2c;
+  --border: #243044;
+  --foreground: #e6edf7;
+  --muted: #8b9bb4;
+  --primary: #7c5cff;
+  --accent: #22d3ee;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --radius: 0.75rem;
+  --sp-cursor: default;
 }
 
+* { box-sizing: border-box; }
+html, body { min-height: 100%; }
 body {
   background: var(--background);
   color: var(--foreground);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+body.sp-cursor-sword, body.sp-cursor-sword button, body.sp-cursor-sword a {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M27 2 30 5 14 21 11 18z' fill='%23dbeafe' stroke='%2364748b' stroke-width='1.5'/%3E%3Cpath d='M11 18 14 21 9 26 4 28 6 23z' fill='%2392400e' stroke='%23451a03' stroke-width='1.2'/%3E%3C/svg%3E") 3 3, auto;
+}
+body.sp-cursor-sword input, body.sp-cursor-sword textarea, body.sp-cursor-sword select { cursor: text; }
+a { color: inherit; text-decoration: none; }
+::selection { background: color-mix(in srgb, var(--primary) 45%, transparent); }
+
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--border) 85%, transparent); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+@layer components {
+  .sp-card {
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 1px 0 color-mix(in srgb, white 4%, transparent) inset, 0 10px 30px -18px rgba(0, 0, 0, .6);
+  }
+  .sp-card-2 { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); }
+  .sp-input {
+    width: 100%;
+    background: color-mix(in srgb, var(--background) 85%, var(--surface));
+    border: 1px solid var(--border);
+    color: var(--foreground);
+    border-radius: calc(var(--radius) * .65);
+    padding: .55rem .75rem;
+    font-size: .875rem;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .sp-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 25%, transparent); }
+  .sp-input::placeholder { color: color-mix(in srgb, var(--muted) 80%, transparent); }
+  .sp-label { display: block; font-size: .75rem; color: var(--muted); margin-bottom: .35rem; font-weight: 500; }
+  .sp-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+    padding: .55rem .9rem; border-radius: calc(var(--radius) * .65);
+    font-size: .85rem; font-weight: 600; border: 1px solid transparent;
+    transition: transform .08s, filter .15s, background .15s; white-space: nowrap;
+  }
+  .sp-btn:hover { filter: brightness(1.1); }
+  .sp-btn:active { transform: translateY(1px); }
+  .sp-btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+  .sp-btn-primary { background: var(--primary); color: #fff; }
+  .sp-btn-accent { background: var(--accent); color: #06121a; }
+  .sp-btn-ghost { background: color-mix(in srgb, var(--surface2) 80%, transparent); border-color: var(--border); color: var(--foreground); }
+  .sp-btn-danger { background: color-mix(in srgb, var(--danger) 18%, transparent); border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
+  .sp-btn-success { background: color-mix(in srgb, var(--success) 18%, transparent); border-color: color-mix(in srgb, var(--success) 45%, transparent); color: var(--success); }
+  .sp-badge {
+    display: inline-flex; align-items: center; gap: .3rem;
+    padding: .12rem .5rem; border-radius: 999px; font-size: .7rem; font-weight: 600;
+    border: 1px solid var(--border); background: var(--surface2); color: var(--muted); text-transform: capitalize;
+  }
+  .sp-badge-success { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, transparent); background: color-mix(in srgb, var(--success) 12%, transparent); }
+  .sp-badge-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+  .sp-badge-warning { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, transparent); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+  .sp-badge-primary { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .sp-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+  .sp-table th { text-align: left; color: var(--muted); font-weight: 600; padding: .6rem .75rem; border-bottom: 1px solid var(--border); font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; }
+  .sp-table td { padding: .65rem .75rem; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); vertical-align: middle; }
+  .sp-table tr:hover td { background: color-mix(in srgb, var(--surface2) 55%, transparent); }
+  .sp-muted { color: var(--muted); }
+  .sp-link { color: var(--accent); }
+  .sp-link:hover { text-decoration: underline; }
+  .sp-section-title { font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+  .sp-pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .78rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+}
+
+/* Minecraft player environment effects (disabled for reduced motion / low performance) */
+.sp-env { position: relative; isolation: isolate; }
+.sp-env::before {
+  content: "";
+  position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  background:
+    radial-gradient(900px 500px at 12% -10%, color-mix(in srgb, var(--primary) 22%, transparent), transparent 60%),
+    radial-gradient(800px 420px at 95% 0%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 60%),
+    linear-gradient(180deg, color-mix(in srgb, var(--background) 92%, #000), var(--background));
+}
+.sp-env[data-particles="embers"]::after,
+.sp-env[data-particles="leaves"]::after,
+.sp-env[data-particles="portals"]::after,
+.sp-env[data-particles="sparkles"]::after,
+.sp-env[data-particles="snow"]::after {
+  content: "";
+  position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .55;
+  background-image:
+    radial-gradient(2px 2px at 20% 30%, var(--accent) 50%, transparent 51%),
+    radial-gradient(2px 2px at 70% 60%, var(--primary) 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 40% 80%, var(--accent) 50%, transparent 51%),
+    radial-gradient(2px 2px at 85% 20%, var(--primary) 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 10% 70%, var(--accent) 50%, transparent 51%);
+  background-size: 420px 420px, 520px 520px, 360px 360px, 480px 480px, 400px 400px;
+  animation: sp-drift 38s linear infinite;
+}
+@keyframes sp-drift {
+  0% { background-position: 0 0, 0 0, 0 0, 0 0, 0 0; }
+  50% { background-position: 40px -120px, -60px -160px, 30px -180px, -40px -100px, 20px -140px; }
+  100% { background-position: 0 0, 0 0, 0 0, 0 0, 0 0; }
+}
+.sp-env[data-particles="none"]::after { display: none; }
+
+.sp-pixel-panel {
+  background-image:
+    linear-gradient(135deg, color-mix(in srgb, var(--primary) 10%, transparent) 25%, transparent 25%, transparent 50%, color-mix(in srgb, var(--primary) 10%, transparent) 50%, color-mix(in srgb, var(--primary) 10%, transparent) 75%, transparent 75%);
+  background-size: 22px 22px;
+}
+.sp-console {
+  background: color-mix(in srgb, #000 78%, var(--surface));
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.sp-parallax { transition: transform .25s ease-out; will-change: transform; }
+
+.sp-reduced *, .sp-reduced *::before, .sp-reduced *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}
+@media (max-width: 640px) {
+  .sp-env::after { display: none !important; }
 }

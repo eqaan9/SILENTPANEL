@@ -20,6 +20,7 @@ export class ConsoleGateway implements OnGatewayConnection, OnGatewayDisconnect 
   private pollers = new Map<string, NodeJS.Timeout>();
   private lastLogs = new Map<string, string>();
   private roomClients = new Map<string, Set<string>>();
+  private lastState = new Map<string, string>();
 
   constructor(private readonly jwt: JwtService, private readonly agent: AgentClientService) {}
 
@@ -44,8 +45,26 @@ export class ConsoleGateway implements OnGatewayConnection, OnGatewayDisconnect 
     }
   }
 
+  private isAdmin(role?: string) {
+    return role === 'owner' || role === 'administrator';
+  }
+
+  private async canAccess(serverId: string, user: any, write = false): Promise<boolean> {
+    const server = await prisma.server.findUnique({ where: { id: serverId } });
+    if (!server) return false;
+    if (this.isAdmin(user?.role) || server.ownerId === user?.sub) return true;
+    const sub = await prisma.serverSubuser.findUnique({ where: { serverId_userId: { serverId, userId: user?.sub } } });
+    if (!sub || sub.permissions.length === 0) return false;
+    return !write || sub.permissions.includes('control') || sub.permissions.includes('*');
+  }
+
   @SubscribeMessage('join')
-  handleJoin(@MessageBody() data: { serverId: string }, @ConnectedSocket() client: Socket) {
+  async handleJoin(@MessageBody() data: { serverId: string }, @ConnectedSocket() client: Socket) {
+    const user = (client as any).user;
+    if (!user || !data?.serverId || !(await this.canAccess(data.serverId, user))) {
+      client.emit('error', { message: 'not allowed' });
+      return { ok: false };
+    }
     const room = `server:${data.serverId}`;
     client.join(room);
     if (!this.roomClients.has(data.serverId)) this.roomClients.set(data.serverId, new Set());
@@ -69,20 +88,25 @@ export class ConsoleGateway implements OnGatewayConnection, OnGatewayDisconnect 
 
   @SubscribeMessage('command')
   async handleCommand(@MessageBody() data: { serverId: string; command: string }, @ConnectedSocket() client: Socket) {
+    const user = (client as any).user;
+    if (!user || !data?.serverId || !(await this.canAccess(data.serverId, user, true))) {
+      client.emit('error', { message: 'not allowed' });
+      return { ok: false };
+    }
+    const command = String(data.command ?? '').trim();
+    if (!command || command.length > 1000) return { ok: false };
     const room = `server:${data.serverId}`;
-    this.server.to(room).emit('console', { line: `> ${data.command}`, ts: Date.now() });
+    this.server.to(room).emit('console', { line: `> ${command}`, ts: Date.now() });
     try {
       const server = await prisma.server.findUnique({ where: { id: data.serverId } });
-      if (server?.nodeId) {
-        const cmd = data.command.trim().split(/\s+/);
-        const out: any = await this.agent.execServer(server.nodeId, data.serverId, cmd.length ? cmd : ['/bin/sh', '-c', data.command]);
-        const text = typeof out === 'string' ? out : (out?.output ?? JSON.stringify(out));
-        if (text) this.server.to(room).emit('console', { line: String(text), ts: Date.now() });
-      }
+      if (!server?.containerId) throw new Error('Server container is not created yet');
+      const out = await this.agent.commandServer(server.nodeId, data.serverId, command);
+      if (out?.output) this.server.to(room).emit('console', { line: String(out.output), ts: Date.now() });
+      return { ok: true, output: out?.output ?? '' };
     } catch (e: any) {
       this.server.to(room).emit('console', { line: `error: ${e?.message ?? e}`, ts: Date.now() });
+      return { ok: false, error: String(e?.message ?? e) };
     }
-    return { ok: true };
   }
 
   private startStream(serverId: string) {
@@ -90,10 +114,10 @@ export class ConsoleGateway implements OnGatewayConnection, OnGatewayDisconnect 
     const poll = async () => {
       try {
         const server = await prisma.server.findUnique({ where: { id: serverId } });
-        if (!server?.nodeId) return;
+        if (!server?.containerId) return;
+        const room = `server:${serverId}`;
         const text = await this.agent.logsServer(server.nodeId, serverId);
         const prev = this.lastLogs.get(serverId) || '';
-        const room = `server:${serverId}`;
         if (text && text !== prev) {
           if (prev && text.startsWith(prev)) {
             const delta = text.slice(prev.length);
@@ -103,8 +127,17 @@ export class ConsoleGateway implements OnGatewayConnection, OnGatewayDisconnect 
           }
           this.lastLogs.set(serverId, text);
         }
+        const st = await this.agent.stateServer(server.nodeId, serverId).catch(() => null);
+        if (st?.state && st.state !== this.lastState.get(serverId)) {
+          this.lastState.set(serverId, st.state);
+          this.server.to(room).emit('state', { state: st.state, ts: Date.now() });
+          const mapped = st.state === 'running' ? 'running' : st.state === 'crashed' ? 'crashed' : st.state === 'starting' ? 'starting' : 'offline';
+          if (mapped !== server.state) {
+            await prisma.server.update({ where: { id: serverId }, data: { state: mapped, lastStateChange: new Date() } }).catch(() => {});
+          }
+        }
       } catch {
-        // ignore
+        // The node may be offline; retry on next poll.
       }
     };
     const interval = setInterval(poll, 2000);
@@ -117,6 +150,7 @@ export class ConsoleGateway implements OnGatewayConnection, OnGatewayDisconnect 
     if (t) clearInterval(t);
     this.pollers.delete(serverId);
     this.lastLogs.delete(serverId);
+    this.lastState.delete(serverId);
   }
 
   emitConsole(serverId: string, line: string) {

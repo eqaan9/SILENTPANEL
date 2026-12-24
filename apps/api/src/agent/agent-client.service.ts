@@ -15,7 +15,7 @@ export class AgentClientService {
     return crypto.createHmac('sha256', secret).update(payload).digest('hex');
   }
 
-  async request(nodeId: string, method: string, path: string, body?: any) {
+  private async signedFetch(nodeId: string, method: string, path: string, body?: any): Promise<Response> {
     const node = await prisma.node.findUnique({ where: { id: nodeId } });
     if (!node) throw new Error('Node not found');
     const secret = node.agentSecret;
@@ -24,10 +24,9 @@ export class AgentClientService {
     const url = `http://${base}:8443${path}`;
     const timestamp = Date.now().toString();
     const nonce = crypto.randomBytes(16).toString('hex');
-    const bodyStr = body ? JSON.stringify(body) : '';
+    const bodyStr = body !== undefined && method !== 'GET' && method !== 'DELETE' ? JSON.stringify(body) : (body === undefined ? '' : JSON.stringify(body));
     const signature = this.sign(secret, method, path, timestamp, nonce, bodyStr);
-
-    const res = await fetch(url, {
+    return fetch(url, {
       method,
       headers: {
         'Content-Type': 'application/json',
@@ -36,47 +35,56 @@ export class AgentClientService {
         'X-Nonce': nonce,
         'X-Signature': signature,
       },
-      body: bodyStr || undefined,
+      body: method === 'GET' ? undefined : (bodyStr || undefined),
     });
+  }
+
+  async request(nodeId: string, method: string, path: string, body?: any) {
+    const res = await this.signedFetch(nodeId, method, path, body);
     if (!res.ok) throw new Error(`Agent ${res.status}: ${await res.text()}`);
     return res.json().catch(() => ({}));
+  }
+
+  async text(nodeId: string, method: string, path: string): Promise<string> {
+    const res = await this.signedFetch(nodeId, method, path);
+    if (!res.ok) throw new Error(`Agent ${res.status}: ${await res.text()}`);
+    return res.text();
   }
 
   health(nodeId: string) { return this.request(nodeId, 'GET', '/health'); }
   system(nodeId: string) { return this.request(nodeId, 'GET', '/system'); }
 
   createContainer(nodeId: string, payload: any) { return this.request(nodeId, 'POST', '/servers', payload); }
-  startServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/start`); }
-  stopServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/stop`); }
-  restartServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/restart`); }
-  killServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/kill`); }
+  startServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/start`, {}); }
+  stopServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/stop`, {}); }
+  restartServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/restart`, {}); }
+  killServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/kill`, {}); }
   removeServer(nodeId: string, serverId: string) { return this.request(nodeId, 'DELETE', `/servers/${serverId}`); }
   statsServer(nodeId: string, serverId: string) { return this.request(nodeId, 'GET', `/servers/${serverId}/stats`); }
-  async logsServer(nodeId: string, serverId: string): Promise<string> {
-    const node = await prisma.node.findUnique({ where: { id: nodeId } });
-    if (!node) throw new Error('Node not found');
-    const secret = node.agentSecret;
-    if (!secret) throw new Error('Node not enrolled');
-    const base = node.privateAddress || node.publicAddress;
-    const path = `/servers/${serverId}/logs`;
-    const timestamp = Date.now().toString();
-    const nonce = crypto.randomBytes(16).toString('hex');
-    const bodyStr = '';
-    const signature = this.sign(secret, 'GET', path, timestamp, nonce, bodyStr);
-    const res = await fetch(`http://${base}:8443${path}`, {
-      method: 'GET',
-      headers: {
-        'X-Node-Id': nodeId,
-        'X-Timestamp': timestamp,
-        'X-Nonce': nonce,
-        'X-Signature': signature,
-      },
-    });
-    if (!res.ok) throw new Error(`Agent ${res.status}: ${await res.text()}`);
-    return res.text();
+  stateServer(nodeId: string, serverId: string): Promise<{ state: string; running?: boolean; exitCode?: number }> {
+    return this.request(nodeId, 'GET', `/servers/${serverId}/state`);
+  }
+  logsServer(nodeId: string, serverId: string, tail = 200): Promise<string> {
+    return this.text(nodeId, 'GET', `/servers/${serverId}/logs?tail=${tail}`);
+  }
+  commandServer(nodeId: string, serverId: string, command: string): Promise<{ output?: string }> {
+    return this.request(nodeId, 'POST', `/servers/${serverId}/command`, { command });
   }
   execServer(nodeId: string, serverId: string, cmd: string[]) {
     return this.request(nodeId, 'POST', `/servers/${serverId}/exec`, { cmd });
+  }
+
+  backupCreate(nodeId: string, serverId: string, name: string): Promise<{ location: string; checksum: string; size: number }> {
+    return this.request(nodeId, 'POST', `/servers/${serverId}/backups`, { name });
+  }
+  backupRestore(nodeId: string, serverId: string, location: string) {
+    return this.request(nodeId, 'POST', `/servers/${serverId}/backups/restore`, { location });
+  }
+  backupDelete(nodeId: string, serverId: string, location: string) {
+    return this.request(nodeId, 'POST', `/servers/${serverId}/backups/delete`, { location });
+  }
+  backupVerify(nodeId: string, serverId: string, location: string, checksum: string): Promise<{ ok: boolean; checksum: string }> {
+    return this.request(nodeId, 'POST', `/servers/${serverId}/backups/verify`, { location, checksum });
   }
 
   fileList(nodeId: string, serverId: string, path: string) {
@@ -99,28 +107,10 @@ export class AgentClientService {
   fileRename(nodeId: string, serverId: string, from: string, to: string) {
     return this.request(nodeId, 'POST', `/servers/${serverId}/files/rename?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {});
   }
-  async fileDownload(nodeId: string, serverId: string, path: string): Promise<Buffer> {
-    const node = await prisma.node.findUnique({ where: { id: nodeId } });
-    if (!node) throw new Error('Node not found');
-    const secret = node.agentSecret;
-    if (!secret) throw new Error('Node not enrolled');
-    const base = node.privateAddress || node.publicAddress;
-    const p = `/servers/${serverId}/files/download?path=${encodeURIComponent(path)}`;
-    const timestamp = Date.now().toString();
-    const nonce = crypto.randomBytes(16).toString('hex');
-    const bodyStr = '';
-    const signature = this.sign(secret, 'GET', p, timestamp, nonce, bodyStr);
-    const res = await fetch(`http://${base}:8443${p}`, {
-      method: 'GET',
-      headers: {
-        'X-Node-Id': nodeId,
-        'X-Timestamp': timestamp,
-        'X-Nonce': nonce,
-        'X-Signature': signature,
-      },
+  fileDownload(nodeId: string, serverId: string, path: string): Promise<Buffer> {
+    return this.signedFetch(nodeId, 'GET', `/servers/${serverId}/files/download?path=${encodeURIComponent(path)}`).then(async (res) => {
+      if (!res.ok) throw new Error(`Agent ${res.status}: ${await res.text()}`);
+      return Buffer.from(await res.arrayBuffer());
     });
-    if (!res.ok) throw new Error(`Agent ${res.status}: ${await res.text()}`);
-    const ab = await res.arrayBuffer();
-    return Buffer.from(ab);
   }
 }

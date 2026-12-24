@@ -1,64 +1,102 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { prisma } from '../prisma';
+
+const HEARTBEAT_TIMEOUT_MS = 120000;
 
 @Injectable()
 export class NodesService {
-  list(userId?: string, isAdmin?: boolean) {
-    const where = isAdmin ? undefined : { servers: { some: { ownerId: userId } } };
-    return prisma.node.findMany({ where, orderBy: { createdAt: 'desc' } });
+
+  private effectiveStatus(node: any) {
+    if (node.maintenance) return 'maintenance';
+    if (node.lastHeartbeat && Date.now() - new Date(node.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS) return 'online';
+    return node.status === 'error' ? 'error' : 'offline';
+  }
+
+  private shape(node: any) {
+    const { agentSecret, ...rest } = node;
+    return { ...rest, status: this.effectiveStatus(node), hasSecret: Boolean(agentSecret) };
+  }
+
+  async list(userId?: string, isAdmin?: boolean, filters: { location?: string; status?: string } = {}) {
+    const where: any = isAdmin ? {} : { servers: { some: { ownerId: userId } } };
+    const nodes = await prisma.node.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: { select: { servers: true, allocations: true } },
+        nodeMetrics: { orderBy: { recordedAt: 'desc' }, take: 1 },
+      },
+    });
+    return nodes
+      .map((n) => ({ ...this.shape(n), latestMetric: n.nodeMetrics[0] ?? null, _count: n._count, nodeMetrics: undefined }))
+      .filter((n) => (!filters.location || n.location === filters.location) && (!filters.status || n.status === filters.status));
   }
 
   async get(id: string, userId?: string, isAdmin?: boolean) {
-    const node = await prisma.node.findUnique({ where: { id }, include: { servers: { select: { ownerId: true } } } });
+    const node = await prisma.node.findUnique({ where: { id }, include: { servers: { select: { ownerId: true, id: true, name: true, state: true } }, allocations: true } });
     if (!node) throw new NotFoundException('Node not found');
     if (!isAdmin && userId) {
       const owns = node.servers.some((s: any) => s.ownerId === userId);
       if (!owns) throw new ForbiddenException('Not allowed');
     }
-    return node;
+    return this.shape(node);
   }
 
-  create(data: { name: string; publicAddress: string; location?: string }) {
-    return prisma.node.create({ data: { ...data, status: 'offline' } });
+  async create(data: { name: string; publicAddress: string; location?: string }) {
+    if (!data.name || !data.publicAddress) throw new BadRequestException('Name and public address are required');
+    return this.shape(await prisma.node.create({ data: { ...data, status: 'offline' } }));
   }
 
   async update(id: string, input: any) {
-    await this.get(id);
-    const allowed = ['name', 'location', 'maintenance', 'publicAddress', 'privateAddress', 'agentVersion'];
+    const node = await prisma.node.findUnique({ where: { id } });
+    if (!node) throw new NotFoundException('Node not found');
+    const allowed = ['name', 'location', 'maintenance', 'publicAddress', 'privateAddress', 'agentVersion', 'cpuCores', 'memoryMb', 'diskMb'];
     const data: any = {};
     for (const k of allowed) if (input?.[k] !== undefined) data[k] = input[k];
-    return prisma.node.update({ where: { id }, data });
+    const updated = await prisma.node.update({ where: { id }, data });
+    return this.shape(updated);
   }
 
   async remove(id: string) {
-    await this.get(id);
-    return prisma.node.delete({ where: { id } });
+    const node = await prisma.node.findUnique({ where: { id }, include: { _count: { select: { servers: true } } } });
+    if (!node) throw new NotFoundException('Node not found');
+    if (node._count.servers > 0) throw new BadRequestException('Move or delete servers on this node first');
+    await prisma.node.delete({ where: { id } });
+    return { ok: true };
   }
 
   async maintenance(id: string, value: boolean) {
-    await this.get(id);
-    return prisma.node.update({ where: { id }, data: { maintenance: value, status: value ? 'maintenance' : 'offline' } });
+    const node = await prisma.node.findUnique({ where: { id } });
+    if (!node) throw new NotFoundException('Node not found');
+    const updated = await prisma.node.update({ where: { id }, data: { maintenance: value, status: value ? 'maintenance' : this.effectiveStatus(node) } });
+    return this.shape(updated);
   }
 
   async reconnect(id: string) {
-    const node = await this.get(id);
-    // mark offline; agent must re-establish
-    return prisma.node.update({ where: { id }, data: { status: 'offline', lastHeartbeat: null } });
+    const node = await prisma.node.findUnique({ where: { id } });
+    if (!node) throw new NotFoundException('Node not found');
+    const fresh = node.lastHeartbeat && Date.now() - node.lastHeartbeat.getTime() <= HEARTBEAT_TIMEOUT_MS;
+    return this.shape(await prisma.node.update({ where: { id }, data: { status: fresh ? 'online' : 'offline' } }));
   }
 
   async health(id: string, userId?: string, isAdmin?: boolean) {
     const node = await this.get(id, userId, isAdmin);
-    const metrics = await prisma.nodeMetric.findFirst({ where: { nodeId: id }, orderBy: { recordedAt: 'desc' } });
-    return { node, latestMetric: metrics };
+    const metrics = await prisma.nodeMetric.findMany({ where: { nodeId: id }, orderBy: { recordedAt: 'desc' }, take: 60 });
+    return {
+      node,
+      latestMetric: metrics[0] ?? null,
+      metrics: metrics.reverse().map((m) => ({ ...m, networkRx: Number(m.networkRx), networkTx: Number(m.networkTx) })),
+    };
   }
 
   async listAllocations(id: string, userId?: string, isAdmin?: boolean) {
     await this.get(id, userId, isAdmin);
-    return prisma.allocation.findMany({ where: { nodeId: id }, orderBy: { port: 'asc' } });
+    return prisma.allocation.findMany({ where: { nodeId: id }, orderBy: [{ primary: 'desc' }, { port: 'asc' }] });
   }
 
   async recordMetric(nodeId: string, data: { cpuPercent: number; ramUsedMb: number; ramTotalMb: number; diskUsedGb: number; diskTotalGb: number; networkRx: number; networkTx: number }) {
-    await this.get(nodeId);
+    const node = await prisma.node.findUnique({ where: { id: nodeId } });
+    if (!node) throw new NotFoundException('Node not found');
     return prisma.nodeMetric.create({ data: { nodeId, ...data, networkRx: BigInt(data.networkRx), networkTx: BigInt(data.networkTx) } });
   }
 }

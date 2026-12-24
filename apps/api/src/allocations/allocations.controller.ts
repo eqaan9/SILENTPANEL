@@ -15,7 +15,15 @@ export class AllocationsController {
   }
 
   @Get(':id')
-  get(@Param('id') id: string) { return this.svc.get(id); }
+  get(@Param('id') id: string, @Req() req: any) { return this.svc.get(id, req.user.sub, req.user.role === 'owner' || req.user.role === 'administrator'); }
+
+  @Patch(':id')
+  @UseGuards(AdminGuard)
+  update(@Param('id') id: string, @Body() dto: { alias?: string | null; primary?: boolean }) { return this.svc.update(id, dto); }
+
+  @Patch(':id/primary')
+  @UseGuards(AdminGuard)
+  setPrimary(@Param('id') id: string) { return this.svc.setPrimary(id); }
 
   @Post()
   @UseGuards(AdminGuard)

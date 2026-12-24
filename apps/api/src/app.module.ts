@@ -20,10 +20,12 @@ import { BackupsModule } from './backups/backups.module';
 import { AiModule } from './ai/ai.module';
 import { BillingModule } from './billing/billing.module';
 import { HealthController } from './health/health.controller';
+import { SettingsModule } from './settings/settings.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    SettingsModule,
     AuthModule,
     NodesModule,
     ServersModule,

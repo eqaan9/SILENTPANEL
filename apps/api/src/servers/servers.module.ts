@@ -1,11 +1,13 @@
 import { Module } from '@nestjs/common';
 import { ServersController } from './servers.controller';
 import { ServersService } from './servers.service';
+import { SubusersController } from './subusers.controller';
 import { AgentModule } from '../agent/agent.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
-  imports: [AgentModule],
-  controllers: [ServersController],
+  imports: [AgentModule, AuditModule],
+  controllers: [ServersController, SubusersController],
   providers: [ServersService],
   exports: [ServersService],
 })

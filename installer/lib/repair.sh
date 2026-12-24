@@ -187,6 +187,7 @@ run_repair() {
       run_prisma generate >/dev/null || die "prisma generate failed during repair"
       # Never reset; only apply safe migrations.
       run_prisma migrate deploy || warn "Migrations failed; database was not reset"
+      (cd "$app_dir" && DATABASE_URL="$DATABASE_URL" node scripts/bootstrap-admin.js >/dev/null) || warn "Platform seed step failed; existing data is intact"
       [ -f /tmp/sp_mig_status ] && rm -f /tmp/sp_mig_status
     fi
   fi

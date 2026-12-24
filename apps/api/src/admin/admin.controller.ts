@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Put, Delete, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { AdminService } from './admin.service';
 import { AuditService } from '../audit/audit.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -19,8 +19,22 @@ export class AdminController {
   @Get('monitoring')
   monitoring() { return this.admin.monitoring(); }
 
+  @Get('backups')
+  backups() { return this.admin.listBackups(); }
+
+  @Get('schedules')
+  schedules() { return this.admin.listSchedules(); }
+
+  @Get('tunnels')
+  tunnels() { return this.admin.listAllTunnels(); }
+
   @Get('users')
   users() { return this.admin.listUsers(); }
+
+  @Post('users')
+  createUser(@Body() body: { email: string; username: string; password: string; roleId?: string }) {
+    return this.admin.createUser(body);
+  }
 
   @Get('users/:id')
   user(@Param('id') id: string) { return this.admin.getUser(id); }
@@ -43,6 +57,38 @@ export class AdminController {
   updateRole(@Param('id') id: string, @Body() dto: UpdateRoleDto) {
     return this.admin.updateRole(id, dto.roleId);
   }
+
+  @Get('roles')
+  roles() { return this.admin.roles(); }
+
+  @Post('roles')
+  createRole(@Body() body: { name: string; description?: string; permissions?: string[] }) {
+    return this.admin.createRole(body);
+  }
+
+  @Patch('roles/:id')
+  updateRoleMeta(@Param('id') id: string, @Body() body: { name?: string; description?: string }) {
+    return this.admin.updateRoleMeta(id, body);
+  }
+
+  @Put('roles/:id/permissions')
+  setRolePermissions(@Param('id') id: string, @Body() body: { permissions: string[] }) {
+    return this.admin.setRolePermissions(id, body.permissions ?? []);
+  }
+
+  @Delete('roles/:id')
+  deleteRole(@Param('id') id: string) { return this.admin.deleteRole(id); }
+
+  @Get('invitations')
+  invitations() { return this.admin.invitations(); }
+
+  @Post('invitations')
+  createInvitation(@Req() req: any, @Body() body: { email: string; roleId: string; expiresInHours?: number }) {
+    return this.admin.createInvitation(req.user.sub, body.email, body.roleId, body.expiresInHours);
+  }
+
+  @Delete('invitations/:id')
+  revokeInvitation(@Param('id') id: string) { return this.admin.revokeInvitation(id); }
 
   @Get('audit-logs')
   auditLogs(@Query('userId') userId?: string, @Query('action') action?: string, @Query('resource') resource?: string, @Query('limit') limit?: string, @Query('offset') offset?: string) {

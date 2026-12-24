@@ -93,6 +93,9 @@ model Node {
   status        NodeStatus @default(offline)
   maintenance   Boolean  @default(false)
   lastHeartbeat DateTime?
+  cpuCores      Float    @default(0)
+  memoryMb      Int      @default(0)
+  diskMb        Int      @default(0)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -133,6 +136,8 @@ model Allocation {
   node      Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
   ip        String
   port      Int
+  alias     String?
+  primary   Boolean  @default(false)
   assigned  Boolean  @default(false)
   serverId  String?
   server    Server?  @relation(fields: [serverId], references: [id])
@@ -159,6 +164,9 @@ model Server {
   diskMb      Int
   containerId String?
   startupCmd  String?
+  primaryAllocationId String?
+  settings    Json?
+  lastStateChange DateTime?
   suspended   Boolean     @default(false)
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
@@ -169,6 +177,8 @@ model Server {
   files       ServerFile[]
   installedPlugins InstalledPlugin[]
   installedMods    InstalledMod[]
+  metrics          ServerMetric[]
+  subusers         ServerSubuser[]
 
   @@index([ownerId])
   @@index([nodeId])
@@ -428,6 +438,66 @@ model AuditLog {
 
   @@index([userId])
   @@index([createdAt])
+}
+
+// ---------- Platform additions ----------
+
+model SystemSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model Invitation {
+  id         String    @id @default(cuid())
+  email      String
+  roleId     String
+  invitedBy  String
+  tokenHash  String
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email])
+}
+
+model ServerSubuser {
+  id          String   @id @default(cuid())
+  serverId    String
+  server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  userId      String
+  permissions String[]
+  createdAt   DateTime @default(now())
+
+  @@unique([serverId, userId])
+  @@index([userId])
+}
+
+model ServerMetric {
+  id            String   @id @default(cuid())
+  serverId      String
+  server        Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  state         String
+  cpuPercent    Float    @default(0)
+  memoryUsedMb  Int      @default(0)
+  memoryLimitMb Int      @default(0)
+  diskUsedMb    Int      @default(0)
+  networkRx     BigInt   @default(0)
+  networkTx     BigInt   @default(0)
+  recordedAt    DateTime @default(now())
+
+  @@index([serverId, recordedAt])
 }
 
 // ---------- Webhooks ----------

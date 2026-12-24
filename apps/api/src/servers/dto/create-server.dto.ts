@@ -1,4 +1,4 @@
-import { IsString, IsInt, IsNumber, Min } from 'class-validator';
+import { IsString, IsInt, IsNumber, Min, Max, IsOptional, IsObject } from 'class-validator';
 
 export class CreateServerDto {
   @IsString()
@@ -27,4 +27,59 @@ export class CreateServerDto {
   @IsInt()
   @Min(128)
   diskMb!: number;
+
+  @IsOptional()
+  @IsString()
+  ownerId?: string;
+
+  @IsOptional()
+  @IsString()
+  allocationId?: string;
+
+  @IsOptional()
+  @IsString()
+  startupCmd?: string;
+}
+
+export class UpdateServerSettingsDto {
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(128)
+  memoryMb?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0.1)
+  cpuLimit?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(128)
+  diskMb?: number;
+
+  @IsOptional()
+  @IsString()
+  startupCmd?: string;
+
+  @IsOptional()
+  @IsObject()
+  properties?: Record<string, any>;
+}
+
+export class ServerCommandDto {
+  @IsString()
+  command!: string;
+}
+
+export class ServerPlayersActionDto {
+  @IsString()
+  action!: 'kick' | 'op' | 'deop' | 'ban' | 'pardon' | 'whitelist' | 'say';
+
+  @IsOptional()
+  @IsString()
+  player?: string;
 }

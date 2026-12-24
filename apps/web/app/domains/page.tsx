@@ -1,72 +1,66 @@
 'use client';
 import { useEffect, useState } from 'react';
-import Sidebar from '@/components/Sidebar';
-import { useAuth } from '@/lib/auth';
-import { api } from '@/lib/api';
+import AppShell, { useRequireAuth } from '@/components/AppShell';
+import { Badge, Card, Empty, ErrorNote, Field, Notice, PageHeader, Spinner, Table } from '@/components/ui';
+import { api, fmtDate } from '@/lib/api';
 
 export default function DomainsPage() {
-  const { token } = useAuth();
-  const [domains, setDomains] = useState<any[]>([]);
-  const [hostname, setHostname] = useState('');
-  const [type, setType] = useState('game');
+  const { loading } = useRequireAuth();
+  const [domains, setDomains] = useState<any[] | null>(null);
+  const [form, setForm] = useState({ hostname: '', type: 'game' });
+  const [err, setErr] = useState('');
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState('');
 
-  const load = async () => {
-    if (!token) return;
-    const data = await api<any[]>('/domains', { headers: { Authorization: `Bearer ${token}` } });
-    setDomains(data);
-  };
-  useEffect(() => { load(); }, [token]);
+  const load = () => api<any[]>('/domains').then(setDomains).catch((e) => { setErr(e.message); setDomains([]); });
+  useEffect(() => { load(); }, []);
+  if (loading) return null;
 
-  async function create() {
-    if (!token || !hostname) return;
-    await api('/domains', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ hostname, type }) });
-    setHostname('');
-    load();
+  async function add() {
+    setErr(''); setStatus('');
+    try {
+      await api('/domains', { method: 'POST', body: JSON.stringify({ hostname: form.hostname.trim().toLowerCase(), type: form.type }) });
+      setForm({ ...form, hostname: '' }); setStatus('Domain added.'); load();
+    } catch (e: any) { setErr(e.message); }
   }
-
-  async function verify(id: string) {
-    if (!token) return;
-    await api(`/domains/${id}/verify`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-    load();
-  }
-
-  async function remove(id: string) {
-    if (!token) return;
-    await api(`/domains/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-    load();
+  async function verify(d: any) {
+    setBusy(d.id); setErr(''); setStatus('');
+    try { const r = await api<any>(`/domains/${d.id}/verify`, { method: 'POST' }); setStatus(r.verified ? `${d.hostname} resolves and is verified.` : `${d.hostname} does not resolve yet.`); load(); }
+    catch (e: any) { setErr(e.message); }
+    finally { setBusy(''); }
   }
 
   return (
-    <div className="flex">
-      <Sidebar />
-      <main className="flex-1 p-8">
-        <h1 className="text-2xl font-bold mb-6">Domains</h1>
-        <div className="bg-surface p-4 rounded-xl mb-6 space-y-3">
-          <h2 className="font-semibold">Add domain</h2>
-          <input className="w-full bg-background p-2 rounded" placeholder="example.com" value={hostname} onChange={(e) => setHostname(e.target.value)} />
-          <select className="bg-background p-2 rounded" value={type} onChange={(e) => setType(e.target.value)}>
-            <option value="game">game</option>
-            <option value="panel">panel</option>
-            <option value="node">node</option>
-          </select>
-          <button onClick={create} className="bg-accent text-white px-4 py-2 rounded-lg">Add</button>
+    <AppShell variant="player">
+      <PageHeader title="Domains" subtitle="Add hostnames for your game servers and verify their DNS." />
+      <ErrorNote error={err} />
+      {status && <div className="mb-3"><Notice tone="success">{status}</Notice></div>}
+      <Card title="Add domain" className="mb-4">
+        <div className="grid sm:grid-cols-[1fr_180px_auto] gap-2 items-end">
+          <Field label="Hostname"><input className="sp-input" placeholder="play.example.com" value={form.hostname} onChange={(e) => setForm({ ...form, hostname: e.target.value })} /></Field>
+          <Field label="Type"><select className="sp-input" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}><option value="game">Game server</option><option value="panel">Panel</option><option value="node">Node</option></select></Field>
+          <button className="sp-btn sp-btn-primary" disabled={!form.hostname.trim()} onClick={add}>Add domain</button>
         </div>
-        <div className="space-y-3">
-          {domains.map((d) => (
-            <div key={d.id} className="bg-surface p-4 rounded-xl flex justify-between items-center">
-              <div>
-                <div className="font-semibold">{d.hostname}</div>
-                <div className="text-sm text-foreground/60">{d.type} — {d.verified ? 'verified' : 'unverified'}</div>
-              </div>
-              <div className="flex gap-2">
-                <button onClick={() => verify(d.id)} className="text-sm underline">Verify</button>
-                <button onClick={() => remove(d.id)} className="text-sm text-red-400">Delete</button>
-              </div>
-            </div>
-          ))}
-          {domains.length === 0 && <p className="text-foreground/60">No domains.</p>}
-        </div>
-      </main>
-    </div>
+      </Card>
+      <Card title="Your domains">
+        {domains === null ? <Spinner /> : domains.length === 0 ? <Empty title="No domains yet" hint="Add a hostname to verify DNS and keep records." icon="◍" /> : (
+          <Table headers={['Hostname', 'Type', 'Verified', 'Records', 'Added', '']}>
+            {domains.map((d) => (
+              <tr key={d.id}>
+                <td className="font-mono text-xs">{d.hostname}</td>
+                <td>{d.type}</td>
+                <td>{d.verified ? <Badge tone="success">verified</Badge> : <Badge tone="warning">unverified</Badge>}</td>
+                <td>{d.dnsRecords?.length ?? 0}</td>
+                <td className="text-[11px] text-muted">{fmtDate(d.createdAt)}</td>
+                <td className="text-right whitespace-nowrap">
+                  <button className="text-xs sp-link mr-3" disabled={busy === d.id} onClick={() => verify(d)}>{busy === d.id ? 'Checking…' : 'Verify DNS'}</button>
+                  <button className="text-xs text-danger" onClick={async () => { if (confirm(`Delete ${d.hostname}?`)) { try { await api(`/domains/${d.id}`, { method: 'DELETE' }); load(); } catch (e: any) { setErr(e.message); } } }}>Delete</button>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+    </AppShell>
   );
 }
