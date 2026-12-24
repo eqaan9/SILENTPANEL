@@ -280,7 +280,7 @@ export function AdminDashboard({
                       value={node.ramUsedMb}
                       max={node.ramTotalMb}
                       label="RAM"
-                      sublabel={`${Math.round((node.ramUsedMb / node.ramTotalMb) * 100)}%`}
+                      sublabel={`${Math.round((node.ramUsedMb / (node.ramTotalMb || 1)) * 100)}%`}
                     />
                   </div>
                 </div>

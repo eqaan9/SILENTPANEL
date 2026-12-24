@@ -145,7 +145,7 @@ export function PlatformAndSystemViews({
                 <span className="text-xs font-mono" style={{ color: 'var(--sp-text-subtle)' }}>{n.networkOutMbps} Mbps out</span>
               </div>
               <ResourceBar value={n.cpuUsagePct} max={100} label="CPU" sublabel={`${n.cpuUsagePct}%`} />
-              <ResourceBar value={n.ramUsedMb} max={n.ramTotalMb} label="RAM" sublabel={`${Math.round((n.ramUsedMb / n.ramTotalMb) * 100)}%`} />
+              <ResourceBar value={n.ramUsedMb} max={n.ramTotalMb} label="RAM" sublabel={`${Math.round((n.ramUsedMb / (n.ramTotalMb || 1)) * 100)}%`} />
             </div>
           ))}
         </div>

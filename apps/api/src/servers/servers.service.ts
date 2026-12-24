@@ -158,7 +158,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     try {
       const res: any = await this.agent.createContainer(node.id, this.containerPayload(created, allocation));
       await prisma.server.update({ where: { id: created.id }, data: { containerId: res?.containerId ?? null, state: 'offline' } });
-      return this.get(created.id);
+      return this.get(created.id, data.ownerId, true, 'owner');
     } catch (e: any) {
       // Roll back so a failed node action does not leave a broken server behind.
       await prisma.allocation.update({ where: { id: allocation.id }, data: { assigned: false, serverId: null, primary: false } }).catch(() => {});
@@ -397,7 +397,36 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     if (data.cpuLimit !== undefined) update.cpuLimit = Math.max(0.1, Number(data.cpuLimit));
     if (data.diskMb !== undefined) update.diskMb = Math.max(128, Math.floor(Number(data.diskMb)));
     if (data.startupCmd !== undefined) update.startupCmd = String(data.startupCmd).slice(0, 500);
+    if (data.software !== undefined) update.software = String(data.software).toLowerCase();
+    if (data.version !== undefined) update.version = String(data.version).trim();
+    if (data.iconUrl !== undefined) update.iconUrl = data.iconUrl ? String(data.iconUrl).trim() : null;
     return prisma.server.update({ where: { id }, data: update });
+  }
+
+  async reinstall(id: string, userId: string, isAdmin: boolean, role: string, data?: { software?: string; version?: string }) {
+    const s = await this.get(id, userId, isAdmin, role);
+    const update: any = { state: 'installing', containerId: null, lastStateChange: new Date() };
+    if (data?.software) update.software = String(data.software).toLowerCase();
+    if (data?.version) update.version = String(data.version).trim();
+    await prisma.server.update({ where: { id }, data: update });
+
+    // Stop and remove the old container; the volume is preserved so world data survives.
+    if (s.containerId) {
+      try { await this.agent.stopServer(s.nodeId, id); } catch {}
+      try { await this.agent.removeServer(s.nodeId, id); } catch {}
+    }
+
+    const server = await this.get(id, userId, isAdmin, role);
+    try {
+      const payload = await this.fullContainerPayload(server);
+      const res: any = await this.agent.createContainer(server.nodeId, payload);
+      if (!res?.containerId) throw new Error('Node did not return a container id');
+      await prisma.server.update({ where: { id }, data: { containerId: res.containerId, state: 'offline' } });
+      return this.get(id, userId, isAdmin, role);
+    } catch (e: any) {
+      await prisma.server.update({ where: { id }, data: { state: 'error' } }).catch(() => {});
+      throw new BadRequestException(`Reinstall failed: ${e?.message ?? e}`);
+    }
   }
 
   async sendCommand(id: string, command: string, userId: string, isAdmin: boolean, role: string) {

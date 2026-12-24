@@ -47,6 +47,18 @@ export class UpdateServerSettingsDto {
   name?: string;
 
   @IsOptional()
+  @IsString()
+  software?: string;
+
+  @IsOptional()
+  @IsString()
+  version?: string;
+
+  @IsOptional()
+  @IsString()
+  iconUrl?: string;
+
+  @IsOptional()
   @IsInt()
   @Min(128)
   memoryMb?: number;

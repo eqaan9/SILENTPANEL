@@ -238,6 +238,7 @@ export interface ServerInstance {
   startupCommand: string;
   state: ServerPowerState;
   backdrop: ServerDimensionBackdrop;
+  iconUrl?: string;
   cpuLimitPct: number;
   cpuUsagePct: number;
   ramLimitMb: number;

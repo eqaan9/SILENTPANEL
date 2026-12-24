@@ -7,6 +7,7 @@ import {
   ServerInstance,
 } from '../../types/panel';
 import { INITIAL_EGGS } from '../../data/seedData';
+import { serversApi } from '../../lib/api';
 import { Button, Input, ResourceBar, SectionHeader, Select, StatusLabel } from '../ui/Primitives';
 
 interface ServersAdminViewProps {
@@ -17,6 +18,7 @@ interface ServersAdminViewProps {
   allocations: AllocationRecord[];
   onCreateServer: (server: ServerInstance) => void;
   onOpenServer: (serverId: string) => void;
+  onReinstallServer?: (serverId: string, software: ServerInstance['software'], version: string) => void;
   onSwitchMode: (mode: 'list' | 'create') => void;
   onNotify: (title: string, description?: string, variant?: 'success' | 'info' | 'warning' | 'error') => void;
 }
@@ -31,6 +33,7 @@ export function ServersAdminView({
   allocations,
   onCreateServer,
   onOpenServer,
+  onReinstallServer,
   onSwitchMode,
   onNotify,
 }: ServersAdminViewProps) {
@@ -45,7 +48,7 @@ export function ServersAdminView({
     description: 'Seasonal survival world with custom terrain.',
     software: 'Paper' as ServerInstance['software'],
     edition: 'Java' as ServerInstance['edition'],
-    version: '1.21.4',
+    version: '26.4',
     nodeId: nodes[0]?.id ?? 'node-fra-01',
     allocationId: availableAllocs[0]?.id ?? '',
     ramLimitMb: 6144,
@@ -53,6 +56,7 @@ export function ServersAdminView({
     diskLimitGb: 50,
     javaRuntime: 'Eclipse Temurin 21 LTS',
     backdrop: 'overworld' as ServerInstance['backdrop'],
+    iconUrl: '',
   });
 
   if (mode === 'eggs' || mode === 'templates') {
@@ -144,7 +148,7 @@ export function ServersAdminView({
     const overcommit = draft.ramLimitMb / 1024 > freeRamGb;
     const nodeAllocs = allocations.filter((a) => a.nodeId === draft.nodeId && a.status === 'available');
 
-    const handleFinish = () => {
+    const handleFinish = async () => {
       const owner = users.find((u) => u.email === draft.ownerEmail) ?? users[0];
       const alloc = allocations.find((a) => a.id === draft.allocationId);
       const id = `srv-${Date.now()}`;
@@ -192,8 +196,24 @@ export function ServersAdminView({
           spawnProtection: 16,
         },
       };
-      onCreateServer(newServer);
-      onNotify('Server created in UI preview', `${newServer.name} queued for installation.`, 'success');
+      try {
+        const created = await serversApi.create({
+          name: draft.name.trim() || 'New Minecraft Server',
+          nodeId: chosenNode.id,
+          software: draft.software.toLowerCase(),
+          version: draft.version,
+          javaVersion: draft.javaRuntime.includes('17') ? '17' : '21',
+          memoryMb: draft.ramLimitMb,
+          cpuLimit: Math.max(0.1, draft.cpuLimitPct / 100),
+          diskMb: draft.diskLimitGb * 1024,
+          allocationId: draft.allocationId || undefined,
+          iconUrl: draft.iconUrl || undefined,
+        });
+        onCreateServer({ ...newServer, id: created.id, iconUrl: created.iconUrl || draft.iconUrl || undefined });
+        onNotify('Server created', `${newServer.name} queued for installation.`, 'success');
+      } catch (err: any) {
+        onNotify('Create failed', err?.message || 'Could not create server.', 'error');
+      }
       onSwitchMode('list');
       setStep(0);
     };
@@ -304,16 +324,31 @@ export function ServersAdminView({
           {step === 4 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Select label="Minecraft Version" value={draft.version} onChange={(e) => setDraft({ ...draft, version: e.target.value })}>
-                <option value="1.21.4">1.21.4 (Latest)</option>
-                <option value="1.21.1">1.21.1 (LTS Modded)</option>
-                <option value="1.20.4">1.20.4</option>
-                <option value="1.20.1">1.20.1</option>
+                {[
+                  '26.4', '1.21.4', '1.21.3', '1.21.2', '1.21.1', '1.21',
+                  '1.20.6', '1.20.5', '1.20.4', '1.20.3', '1.20.2', '1.20.1', '1.20',
+                  '1.19.4', '1.19.3', '1.19.2', '1.19.1', '1.19',
+                  '1.18.2', '1.18.1', '1.18',
+                  '1.17.1', '1.17',
+                  '1.16.5', '1.16.4', '1.16.3', '1.16.2', '1.16.1', '1.16',
+                  '1.15.2', '1.15.1', '1.15',
+                  '1.14.4', '1.14.3', '1.14.2', '1.14.1', '1.14',
+                  '1.13.2', '1.13.1', '1.13',
+                  '1.12.2', '1.12.1', '1.12',
+                  '1.11.2', '1.11.1', '1.11',
+                  '1.10.2', '1.10',
+                  '1.9.4', '1.9.2', '1.9',
+                  '1.8.9', '1.8.8', '1.8',
+                ].map((v) => (
+                  <option key={v} value={v}>{v}{v === '26.4' ? ' (Latest)' : ''}</option>
+                ))}
               </Select>
               <Select label="Java Runtime" value={draft.javaRuntime} onChange={(e) => setDraft({ ...draft, javaRuntime: e.target.value })}>
                 <option value="Eclipse Temurin 21 LTS">Eclipse Temurin 21 LTS</option>
                 <option value="Eclipse Temurin 17 LTS">Eclipse Temurin 17 LTS</option>
                 <option value="GraalVM CE 21">GraalVM CE 21</option>
               </Select>
+              <Input label="Server Icon URL (optional)" value={draft.iconUrl} onChange={(e) => setDraft({ ...draft, iconUrl: e.target.value })} className="font-mono" placeholder="https://.../icon.png" />
             </div>
           )}
 
@@ -471,6 +506,11 @@ export function ServersAdminView({
                     <Button variant="secondary" size="sm" onClick={() => onOpenServer(s.id)}>
                       Open Console
                     </Button>
+                    {onReinstallServer && (
+                      <Button variant="secondary" size="sm" onClick={() => onReinstallServer(s.id, s.software, s.version)}>
+                        Reinstall
+                      </Button>
+                    )}
                   </td>
                 </tr>
               ))}

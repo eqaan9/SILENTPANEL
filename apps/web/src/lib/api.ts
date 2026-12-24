@@ -19,7 +19,14 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
   const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(text || `Request failed (${res.status})`);
+    let message = text || `Request failed (${res.status})`;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed?.message) message = Array.isArray(parsed.message) ? parsed.message.join(', ') : String(parsed.message);
+    } catch {
+      // keep raw text
+    }
+    throw new Error(message);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
@@ -63,7 +70,11 @@ export const serversApi = {
   start: (id: string) => api<any>(`/servers/${id}/start`, { method: 'POST' }),
   stop: (id: string) => api<any>(`/servers/${id}/stop`, { method: 'POST' }),
   restart: (id: string) => api<any>(`/servers/${id}/restart`, { method: 'POST' }),
+  reinstall: (id: string, body?: { software?: string; version?: string }) => api<any>(`/servers/${id}/reinstall`, { method: 'POST', body: JSON.stringify(body || {}) }),
+  updateSettings: (id: string, body: any) => api<any>(`/servers/${id}/settings`, { method: 'PATCH', body: JSON.stringify(body) }),
+  marketplaceInstall: (serverId: string, body: { provider: string; projectId: string; type: 'plugin' | 'mod' | 'modpack'; gameVersion?: string; loader?: string }) => api<any>(`/servers/${serverId}/marketplace/install`, { method: 'POST', body: JSON.stringify(body) }),
   kill: (id: string) => api<any>(`/servers/${id}/kill`, { method: 'POST' }),
+  command: (id: string, command: string) => api<any>(`/servers/${id}/command`, { method: 'POST', body: JSON.stringify({ command }) }),
 };
 
 export const aiApi = {

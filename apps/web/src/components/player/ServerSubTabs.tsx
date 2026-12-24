@@ -30,6 +30,7 @@ import {
   Toggle,
   formatBytes,
 } from '../ui/Primitives';
+import { serversApi } from '../../lib/api';
 
 /* ====================== BACKUPS TAB ====================== */
 export function BackupsTab({
@@ -377,6 +378,9 @@ export function ServerSettingsTab({
   const [name, setName] = useState(server.name);
   const [motd, setMotd] = useState(server.properties.motd);
   const [startupCmd, setStartupCmd] = useState(server.startupCommand);
+  const [software, setSoftware] = useState(server.software);
+  const [version, setVersion] = useState(server.version);
+  const [iconUrl, setIconUrl] = useState(server.iconUrl || '');
 
   const sections: { id: typeof section; label: string }[] = [
     { id: 'minecraft', label: 'server.properties' },
@@ -456,6 +460,21 @@ export function ServerSettingsTab({
           <>
             <Input label="Server Name" value={name} onChange={(e) => setName(e.target.value)} />
             <Select
+              label="Minecraft Software"
+              value={software}
+              onChange={(e) => setSoftware(e.target.value as ServerInstance['software'])}
+            >
+              {(['Paper', 'Purpur', 'Vanilla', 'Fabric', 'NeoForge', 'Velocity'] as ServerInstance['software'][]).map((sw) => (
+                <option key={sw} value={sw}>{sw}</option>
+              ))}
+            </Select>
+            <Select label="Minecraft Version" value={version} onChange={(e) => setVersion(e.target.value)}>
+              {['26.4','1.21.4','1.21.1','1.20.4','1.20.1','1.19.4','1.18.2','1.17.1','1.16.5','1.12.2','1.8.9'].map((v) => (
+                <option key={v} value={v}>{v}</option>
+              ))}
+            </Select>
+            <Input label="Server Icon URL (optional)" value={iconUrl} onChange={(e) => setIconUrl(e.target.value)} />
+            <Select
               label="Environment Backdrop Artwork"
               value={server.backdrop}
               onChange={(e) => onUpdateServer({ backdrop: e.target.value as ServerInstance['backdrop'] })}
@@ -464,9 +483,20 @@ export function ServerSettingsTab({
               <option value="nether">Nether Basalt Caverns</option>
               <option value="ender">Ender Void Monoliths</option>
             </Select>
-            <div>
+            <div className="flex gap-2">
               <Button variant="primary" size="sm" onClick={() => { onUpdateServer({ name }); onNotify('Server updated', 'Identity saved.', 'success'); }}>
                 Save General Settings
+              </Button>
+              <Button variant="secondary" size="sm" onClick={async () => {
+                try {
+                  await serversApi.updateSettings(server.id, { software: software.toLowerCase(), version, iconUrl: iconUrl || undefined });
+                  onUpdateServer({ software, version, iconUrl: iconUrl || undefined });
+                  onNotify('Software updated', `${software} ${version} saved.`, 'success');
+                } catch (err: any) {
+                  onNotify('Update failed', err?.message || 'Could not update software.', 'error');
+                }
+              }}>
+                Save Software & Icon
               </Button>
             </div>
           </>
@@ -556,6 +586,8 @@ export function AssistantTab({
   const [model, setModel] = useState('gpt-4o-mini');
   const [baseUrl, setBaseUrl] = useState('https://api.openai.com/v1');
   const [apiKey, setApiKey] = useState('');
+  const [reply, setReply] = useState('');
+  const [sending, setSending] = useState(false);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sp-enter">
@@ -607,6 +639,11 @@ export function AssistantTab({
           </div>
         </div>
 
+        {reply && (
+          <div className="mx-5 mb-3 rounded-lg p-3 text-[13px] whitespace-pre-wrap" style={{ backgroundColor: 'var(--sp-bg-elevated)', border: '1px solid var(--sp-border)', color: 'var(--sp-text)' }}>
+            {reply}
+          </div>
+        )}
         <div className="p-3 border-t flex items-center gap-2" style={{ borderColor: 'var(--sp-border)' }}>
           <input
             value={prompt}
@@ -622,15 +659,20 @@ export function AssistantTab({
               const msg = prompt.trim();
               if (!msg) return;
               setPrompt('');
+              setSending(true);
               try {
                 const res = await aiApi.chat({ message: msg, serverId: server.id, provider, model, baseUrl, apiKey });
-                onNotify('Assistant reply', res.reply, 'success');
+                setReply(res.reply);
+                onNotify('Assistant reply', 'Received response.', 'success');
               } catch (err: any) {
+                setReply(`Error: ${err?.message || 'Check provider configuration.'}`);
                 onNotify('Assistant failed', err?.message || 'Check provider configuration.', 'error');
+              } finally {
+                setSending(false);
               }
             }}
           >
-            <Send className="w-3.5 h-3.5" /> Send
+            <Send className="w-3.5 h-3.5" /> {sending ? 'Sending...' : 'Send'}
           </Button>
         </div>
       </div>

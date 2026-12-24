@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Search, Download, Check, Trash2, Package } from 'lucide-react';
 import { MarketplaceProject, ServerInstance } from '../../types/panel';
+import { serversApi } from '../../lib/api';
 import { Button, Modal, StatusLabel } from '../ui/Primitives';
 
 interface MarketplaceTabProps {
@@ -38,18 +39,38 @@ export function MarketplaceTab({ server, items, onToggleInstall, onNotify }: Mar
     return matchCat && matchQ;
   });
 
-  const handleInstall = (item: MarketplaceProject) => {
+  const handleInstall = async (item: MarketplaceProject) => {
     if (item.installed) {
       onToggleInstall(item.id);
       onNotify('Uninstalled', `${item.name} removed from preview list.`, 'info');
       return;
     }
+    const type = item.category === 'plugins' ? 'plugin' : item.category === 'mods' ? 'mod' : item.category === 'modpacks' ? 'modpack' : null;
+    if (!type) {
+      setInstallingId(item.id);
+      setTimeout(() => {
+        setInstallingId(null);
+        onToggleInstall(item.id);
+        onNotify('Installed (UI preview)', `${item.name} v${item.version} verified for ${server.software}.`, 'success');
+      }, 650);
+      return;
+    }
     setInstallingId(item.id);
-    setTimeout(() => {
+    try {
+      await serversApi.marketplaceInstall(server.id, {
+        provider: item.provider.toLowerCase(),
+        projectId: item.slug,
+        type,
+        gameVersion: server.version,
+        loader: server.software.toLowerCase(),
+      });
       setInstallingId(null);
       onToggleInstall(item.id);
-      onNotify('Installed (UI preview)', `${item.name} v${item.version} verified for ${server.software}.`, 'success');
-    }, 650);
+      onNotify('Installed', `${item.name} v${item.version} installed on ${server.name}.`, 'success');
+    } catch (err: any) {
+      setInstallingId(null);
+      onNotify('Install failed', err?.message || 'Could not install item.', 'error');
+    }
   };
 
   return (

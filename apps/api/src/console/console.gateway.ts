@@ -8,7 +8,7 @@ import { AgentClientService } from '../agent/agent-client.service';
   namespace: '/console',
   cors: {
     origin: (origin: string, cb: (err: Error | null, ok?: boolean) => void) => {
-      const allowed = [process.env.WEB_ORIGIN, 'http://localhost:3000', 'http://localhost:3001'].filter(Boolean) as string[];
+      const allowed = [process.env.WEB_ORIGIN, 'http://localhost:3000', 'http://localhost:3001', 'http://127.0.0.1:5173', 'http://localhost:5173'].filter(Boolean) as string[];
       cb(null, !origin || allowed.includes(origin));
     },
   },

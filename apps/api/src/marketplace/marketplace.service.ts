@@ -1,7 +1,12 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+import { execSync } from 'child_process';
 import { prisma } from '../prisma';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { AgentClientService } from '../agent/agent-client.service';
+import { ServersService } from '../servers/servers.service';
 
 const MODRINTH = 'https://api.modrinth.com/v2';
 const CF_BASE = 'https://api.curseforge.com/v1';
@@ -9,7 +14,7 @@ const MC_GAME_ID = 432;
 
 @Injectable()
 export class MarketplaceService {
-  constructor(private readonly integrations: IntegrationsService, private readonly agent: AgentClientService) {}
+  constructor(private readonly integrations: IntegrationsService, private readonly agent: AgentClientService, private readonly servers: ServersService) {}
 
   private async cfKey(userId?: string): Promise<string> {
     if (process.env.CURSEFORGE_API_KEY) return process.env.CURSEFORGE_API_KEY;
@@ -152,11 +157,20 @@ export class MarketplaceService {
     return cleaned;
   }
 
-  async install(serverId: string, userId: string, isAdmin: boolean, body: { provider: string; projectId: string; versionId?: string; type: 'plugin' | 'mod'; gameVersion?: string; loader?: string }) {
+  async install(serverId: string, userId: string, isAdmin: boolean, body: { provider: string; projectId: string; versionId?: string; type: 'plugin' | 'mod' | 'modpack'; gameVersion?: string; loader?: string }) {
     if (body.provider !== 'modrinth' && body.provider !== 'curseforge') throw new BadRequestException('Unknown provider');
     const projectId = this.sanitizeId(body.projectId);
-    let versionId = body.versionId ? this.sanitizeId(body.versionId) : undefined;
     const s = await this.server(serverId, userId, isAdmin);
+    if (body.type === 'modpack') {
+      return this.installModpack(serverId, s, body, userId, isAdmin);
+    }
+    const wasRunning = s.state === 'running' && !!s.containerId;
+    if (!wasRunning) {
+      try { await this.servers.start(serverId, userId, isAdmin, 'customer'); }
+      catch (e: any) { throw new BadRequestException(`Could not start server for install: ${e?.message ?? e}`); }
+    }
+    try {
+    let versionId = body.versionId ? this.sanitizeId(body.versionId) : undefined;
     const type = body.type === 'plugin' ? 'plugin' : 'mod';
     // resolve version
     let downloadUrl: string | undefined;
@@ -205,13 +219,18 @@ export class MarketplaceService {
 
     // record
     if (type === 'plugin') {
-      return prisma.installedPlugin.create({
+      const r = await prisma.installedPlugin.create({
         data: { serverId, provider: body.provider, projectId, versionId: String(versionId), name: filename || projectId },
       });
+      return r;
     }
-    return prisma.installedMod.create({
+    const r2 = await prisma.installedMod.create({
               data: { serverId, provider: body.provider, projectId, versionId: String(versionId), name: filename || projectId },
     });
+    return r2;
+    } finally {
+      if (!wasRunning) await this.servers.stop(serverId, userId, isAdmin, 'customer').catch(() => {});
+    }
   }
 
   async installedPlugins(serverId: string, userId?: string, isAdmin?: boolean) {
@@ -242,5 +261,159 @@ export class MarketplaceService {
     if (kind === 'plugin') await prisma.installedPlugin.delete({ where: { id: recordId } });
     else await prisma.installedMod.delete({ where: { id: recordId } });
     return { ok: true };
+  }
+
+  private shellQuote(v: string): string {
+    return `'${String(v).replace(/'/g, "'\\''")}'`;
+  }
+
+  private async uploadDir(nodeId: string, serverId: string, dir: string, baseDir: string) {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      const rel = path.relative(baseDir, full).replace(/\\/g, '/');
+      if (e.isDirectory()) {
+        await this.uploadDir(nodeId, serverId, full, baseDir);
+      } else {
+        try {
+          const buf = fs.readFileSync(full);
+          if (buf.length === 0 || buf.length > 20 * 1024 * 1024) continue;
+          const p = '/' + rel;
+          const parent = path.posix.dirname(p);
+          if (parent && parent !== '/') await this.agent.fileMkdir(nodeId, serverId, parent).catch(() => {});
+          await this.agent.fileWrite(nodeId, serverId, p, '', buf.toString('base64'));
+        } catch {
+          // skip files that cannot be uploaded
+        }
+      }
+    }
+  }
+
+  private async installModpack(serverId: string, s: any, body: any, userId: string, isAdmin: boolean = false) {
+    const projectId = this.sanitizeId(body.projectId);
+    let versionId = body.versionId ? this.sanitizeId(body.versionId) : undefined;
+    let downloadUrl: string | undefined;
+    let filename: string | undefined;
+    if (!versionId) {
+      let vs;
+      try { vs = await this.versions(body.provider, projectId, { gameVersion: body.gameVersion, loader: body.loader }, userId); }
+      catch { throw new BadRequestException('Project or version not found'); }
+      if (!vs.length) throw new BadRequestException('No compatible version found');
+      versionId = vs[0].id;
+      downloadUrl = vs[0].downloadUrl;
+      filename = vs[0].filename;
+    } else {
+      let vs;
+      try { vs = await this.versions(body.provider, projectId, {}, userId); }
+      catch { throw new BadRequestException('Project or version not found'); }
+      const v = vs.find((x: any) => String(x.id) === String(versionId));
+      if (!v) throw new BadRequestException('Version not found');
+      downloadUrl = v.downloadUrl;
+      filename = v.filename;
+    }
+    if (!downloadUrl || !/^https:\/\//i.test(downloadUrl)) throw new BadRequestException('No download URL available');
+
+    const wasRunning = s.state === 'running' && !!s.containerId;
+    if (!wasRunning) {
+      try { await this.servers.start(serverId, userId, isAdmin, 'customer'); }
+      catch (e: any) { throw new BadRequestException(`Could not start server for install: ${e?.message ?? e}`); }
+    }
+
+    let tmpRoot: string | undefined;
+    try {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'modpack-'));
+    const archivePath = path.join(tmpRoot, filename || 'modpack.zip');
+    try {
+      const res = await fetch(downloadUrl);
+      if (!res.ok) throw new BadRequestException('Failed to download modpack');
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.writeFileSync(archivePath, buf);
+    } catch (e: any) {
+      if (e instanceof BadRequestException) throw e;
+      throw new BadRequestException('Failed to download modpack');
+    }
+    const extractDir = path.join(tmpRoot, 'extracted');
+    fs.mkdirSync(extractDir, { recursive: true });
+    try {
+      execSync(`unzip -q -o ${this.shellQuote(archivePath)} -d ${this.shellQuote(extractDir)}`, { stdio: 'pipe' });
+    } catch (e: any) {
+      throw new BadRequestException('Failed to extract modpack archive');
+    }
+
+    let installedCount = 0;
+    try {
+      if (body.provider === 'modrinth') {
+        const indexPath = path.join(extractDir, 'modrinth.index.json');
+        if (!fs.existsSync(indexPath)) throw new BadRequestException('Invalid Modrinth modpack: missing index');
+        const index = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+        const files = index.files || [];
+        for (const f of files) {
+          const relPath = String(f.path || '').replace(/^\/+/, '');
+          if (!relPath || relPath.includes('..')) continue;
+          const url = (f.downloads && f.downloads[0]) || '';
+          if (!url || !/^https:\/\//i.test(url)) continue;
+          if (f.env && f.env.server === 'unsupported') continue;
+          try {
+            const fr = await fetch(url);
+            if (!fr.ok) continue;
+            const fbuf = Buffer.from(await fr.arrayBuffer());
+            if (fbuf.length === 0 || fbuf.length > 100 * 1024 * 1024) continue;
+            const dirName = path.posix.dirname(relPath);
+            if (dirName && dirName !== '.') await this.agent.fileMkdir(s.nodeId, serverId, '/' + dirName).catch(() => {});
+            await this.agent.fileWrite(s.nodeId, serverId, '/' + relPath, '', fbuf.toString('base64'));
+            installedCount++;
+          } catch {
+            // skip individual file failures
+          }
+        }
+        const overridesDir = path.join(extractDir, 'overrides');
+        if (fs.existsSync(overridesDir)) await this.uploadDir(s.nodeId, serverId, overridesDir, extractDir);
+      } else if (body.provider === 'curseforge') {
+        const manifestPath = path.join(extractDir, 'manifest.json');
+        if (!fs.existsSync(manifestPath)) throw new BadRequestException('Invalid CurseForge modpack: missing manifest');
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const files = manifest.files || [];
+        for (const f of files) {
+          let dlUrl: string | undefined;
+          let fname: string | undefined;
+          try {
+            const key = await this.cfKey(userId);
+            const r = await fetch(`${CF_BASE}/mods/${f.projectID}/files/${f.fileID}`, { headers: { 'x-api-key': key } });
+            if (!r.ok) continue;
+            const data: any = await r.json();
+            const fileObj = data?.data;
+            dlUrl = fileObj?.downloadUrl;
+            fname = fileObj?.fileName;
+          } catch { continue; }
+          if (!dlUrl || !fname) continue;
+          try {
+            const fr = await fetch(dlUrl);
+            if (!fr.ok) continue;
+            const fbuf = Buffer.from(await fr.arrayBuffer());
+            if (fbuf.length === 0 || fbuf.length > 100 * 1024 * 1024) continue;
+            await this.agent.fileMkdir(s.nodeId, serverId, '/mods').catch(() => {});
+            await this.agent.fileWrite(s.nodeId, serverId, '/mods/' + this.sanitizeFilename(fname), '', fbuf.toString('base64'));
+            installedCount++;
+          } catch {
+            // skip individual file failures
+          }
+        }
+        const overridesDir = path.join(extractDir, 'overrides');
+        if (fs.existsSync(overridesDir)) await this.uploadDir(s.nodeId, serverId, overridesDir, extractDir);
+      } else {
+        throw new BadRequestException('Unknown provider');
+      }
+    } finally {
+      // cleanup handled by outer finally
+    }
+
+    return prisma.installedModpack.create({
+      data: { serverId, provider: body.provider, projectId, versionId: String(versionId), name: filename || projectId },
+    });
+    } finally {
+      if (tmpRoot) { try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {} }
+      if (!wasRunning) await this.servers.stop(serverId, userId, isAdmin, 'customer').catch(() => {});
+    }
   }
 }

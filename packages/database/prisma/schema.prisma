@@ -168,7 +168,8 @@ model Server {
   cpuLimit    Float
   diskMb      Int
   containerId String?
-  startupCmd  String?
+    startupCmd     String?
+  iconUrl        String?
   primaryAllocationId String?
   settings    Json?
   lastStateChange DateTime?
@@ -182,6 +183,7 @@ model Server {
   files       ServerFile[]
   installedPlugins InstalledPlugin[]
   installedMods    InstalledMod[]
+  installedModpacks InstalledModpack[]
   metrics          ServerMetric[]
   subusers         ServerSubuser[]
   tunnels          Tunnel[]
@@ -305,6 +307,19 @@ model InstalledPlugin {
 }
 
 model InstalledMod {
+  id          String   @id @default(cuid())
+  serverId    String
+  server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  provider    String
+  projectId   String
+  versionId   String
+  name        String
+  installedAt DateTime @default(now())
+
+  @@index([serverId])
+}
+
+model InstalledModpack {
   id          String   @id @default(cuid())
   serverId    String
   server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)

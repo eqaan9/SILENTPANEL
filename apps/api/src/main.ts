@@ -21,7 +21,8 @@ async function bootstrap() {
   validateEnv();
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api/v1');
-  app.enableCors({ origin: process.env.WEB_ORIGIN ?? 'http://localhost:3000' });
+  const allowedOrigins = (process.env.WEB_ORIGIN ?? 'http://localhost:3000,http://127.0.0.1:5173,http://localhost:5173').split(',').map((s) => s.trim());
+  app.enableCors({ origin: allowedOrigins, credentials: true });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   await app.listen(Number(process.env.PORT ?? 3001));
 }

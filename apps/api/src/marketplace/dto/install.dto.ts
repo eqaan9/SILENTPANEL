@@ -14,8 +14,8 @@ export class InstallMarketplaceDto {
   @IsString()
   versionId?: string;
 
-  @IsIn(['plugin', 'mod'])
-  type!: 'plugin' | 'mod';
+  @IsIn(['plugin', 'mod', 'modpack'])
+  type!: 'plugin' | 'mod' | 'modpack';
 
   @IsOptional()
   @IsString()

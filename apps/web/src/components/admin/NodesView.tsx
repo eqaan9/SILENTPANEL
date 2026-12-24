@@ -8,6 +8,7 @@ import {
   Wrench,
   Terminal,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -38,6 +39,7 @@ interface NodesViewProps {
   allocations: AllocationRecord[];
   onAddNode: (node: PanelNode) => void;
   onToggleMaintenance: (nodeId: string) => void;
+  onDeleteNode?: (nodeId: string) => void;
   onOpenServer: (serverId: string) => void;
   onNotify: (title: string, description?: string, variant?: 'success' | 'info' | 'warning' | 'error') => void;
 }
@@ -61,6 +63,7 @@ export function NodesView({
   allocations,
   onAddNode,
   onToggleMaintenance,
+  onDeleteNode,
   onOpenServer,
   onNotify,
 }: NodesViewProps) {
@@ -193,6 +196,15 @@ export function NodesView({
             >
               <RefreshCw className="w-3.5 h-3.5" /> Verify Agent
             </Button>
+            {onDeleteNode && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onDeleteNode(selectedNode.id)}
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete Node
+              </Button>
+            )}
           </div>
         </div>
 

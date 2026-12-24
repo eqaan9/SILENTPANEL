@@ -71,6 +71,7 @@ function nowTime(): string {
 }
 
 function mapNode(n: any): PanelNode {
+  const m = n.latestMetric;
   return {
     id: n.id,
     name: n.name,
@@ -80,13 +81,13 @@ function mapNode(n: any): PanelNode {
     status: n.status === 'pending' ? 'pending' : n.status === 'online' ? 'online' : n.status === 'reconnecting' ? 'reconnecting' : n.status === 'maintenance' ? 'maintenance' : n.status === 'error' ? 'degraded' : 'offline',
     agentVersion: n.agentVersion || 'Unknown',
     cpuCores: n.cpuCores ?? 0,
-    cpuUsagePct: 0,
-    ramTotalMb: n.memoryMb ?? 0,
-    ramUsedMb: 0,
-    diskTotalGb: (n.diskMb ?? 0) / 1024,
-    diskUsedGb: 0,
-    networkInMbps: 0,
-    networkOutMbps: 0,
+    cpuUsagePct: m?.cpuPercent ?? 0,
+    ramTotalMb: m?.ramTotalMb ?? n.memoryMb ?? 0,
+    ramUsedMb: m?.ramUsedMb ?? 0,
+    diskTotalGb: m?.diskTotalGb ?? (n.diskMb ?? 0) / 1024,
+    diskUsedGb: m?.diskUsedGb ?? 0,
+    networkInMbps: m ? Number(m.networkRx) / 1e6 : 0,
+    networkOutMbps: m ? Number(m.networkTx) / 1e6 : 0,
     uptime: '—',
     lastHeartbeat: n.lastHeartbeat ? new Date(n.lastHeartbeat).toLocaleString() : 'Never',
     dockerVersion: '—',
@@ -101,11 +102,11 @@ function mapNode(n: any): PanelNode {
   };
 }
 
-function mapAllocation(a: any): AllocationRecord {
+function mapAllocation(a: any, nodeMap?: Map<string, string>): AllocationRecord {
   return {
     id: a.id,
     nodeId: a.nodeId,
-    nodeName: 'Node',
+    nodeName: (nodeMap && nodeMap.get(a.nodeId)) || 'Node',
     ip: a.ip,
     ipVersion: String(a.ip).includes(':') ? 'IPv6' : 'IPv4',
     port: a.port,
@@ -118,6 +119,7 @@ function mapAllocation(a: any): AllocationRecord {
 }
 
 function mapServer(s: any): ServerInstance {
+  const primaryAlloc = (s.allocations || []).find((a: any) => a.primary) || (s.allocations || [])[0];
   const softwareMap: Record<string, ServerInstance['software']> = { paper: 'Paper', purpur: 'Purpur', vanilla: 'Vanilla', fabric: 'Fabric', neoforge: 'NeoForge', velocity: 'Velocity' };
   const stateMap: Record<string, ServerPowerState> = { running: 'running', starting: 'starting', stopping: 'stopping', installing: 'installing', error: 'offline', stopped: 'offline', offline: 'offline' };
   return {
@@ -129,8 +131,8 @@ function mapServer(s: any): ServerInstance {
     ownerEmail: '',
     nodeId: s.nodeId,
     nodeName: s.node?.name || 'Node',
-    address: '127.0.0.1',
-    port: 25565,
+    address: primaryAlloc?.ip || '127.0.0.1',
+    port: primaryAlloc?.port || 25565,
     edition: 'Java',
     software: softwareMap[s.software] || 'Paper',
     version: s.version,
@@ -138,6 +140,7 @@ function mapServer(s: any): ServerInstance {
     startupCommand: s.startupCmd || '',
     state: stateMap[s.state] || 'offline',
     backdrop: 'overworld',
+    iconUrl: s.iconUrl || undefined,
     cpuLimitPct: (s.cpuLimit ?? 1) * 100,
     cpuUsagePct: 0,
     ramLimitMb: s.memoryMb,
@@ -195,9 +198,12 @@ export default function App() {
     if (!getToken()) return;
     (async () => {
       try {
-        const [ns, as, ss] = await Promise.all([nodesApi.list(), allocationsApi.list(), serversApi.list()]);
+        const ns = await nodesApi.list();
+        const nodeMap = new Map(ns.map((n: any) => [n.id, n.name]));
         setNodes(ns.map(mapNode));
-        setAllocations(as.map(mapAllocation));
+        const as = await allocationsApi.list();
+        setAllocations(as.map((a: any) => mapAllocation(a, nodeMap)));
+        const ss = await serversApi.list();
         setServers(ss.map(mapServer));
         const me = await authApi.me().catch(() => null);
         if (me?.email) setUserEmail(me.email);
@@ -289,48 +295,75 @@ export default function App() {
   const handlePowerAction = (serverId: string, action: 'start' | 'stop' | 'restart' | 'kill') => {
     const srv = servers.find((s) => s.id === serverId);
     if (!srv) return;
-
+    if (!getToken()) {
+      // Local preview fallback when not authenticated.
+      if (action === 'start') {
+        setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'starting', uptime: 'Booting...' } : s)));
+        setTimeout(() => {
+          setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'running', cpuUsagePct: 68, ramUsageMb: Math.round(s.ramLimitMb * 0.45), uptime: '0m 12s' } : s)));
+          notify(`${srv.name} started`, 'Server state switched to Running.', 'success');
+        }, 650);
+      } else if (action === 'stop' || action === 'kill') {
+        setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'offline', cpuUsagePct: 0, ramUsageMb: 0, playersOnline: 0, uptime: 'Offline' } : s)));
+        notify(`${srv.name} ${action === 'kill' ? 'killed' : 'stopped'}`, undefined, action === 'kill' ? 'warning' : 'info');
+      } else if (action === 'restart') {
+        setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'starting' } : s)));
+        setTimeout(() => {
+          setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'running', uptime: '0m 05s' } : s)));
+          notify(`${srv.name} restarted`, undefined, 'success');
+        }, 750);
+      }
+      return;
+    }
     if (action === 'start') {
-      setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'starting', uptime: 'Booting...' } : s)));
-      appendLog(serverId, { level: 'SYSTEM', source: 'SilentPanel', message: 'Starting container (UI preview transition)...' });
-      setTimeout(() => {
-        setServers((prev) =>
-          prev.map((s) =>
-            s.id === serverId
-              ? { ...s, state: 'running', cpuUsagePct: 68, ramUsageMb: Math.round(s.ramLimitMb * 0.45), uptime: '0m 12s' }
-              : s
-          )
-        );
-        appendLog(serverId, { level: 'SYSTEM', source: 'SilentPanel', message: `Done! ${srv.software} ${srv.version} online.` });
-        notify(`${srv.name} started`, 'Server state switched to Running.', 'success');
-      }, 650);
+      setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'starting' } : s)));
+      serversApi.start(serverId)
+        .then((res: any) => {
+          setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: (res?.state === 'running' ? 'running' : 'starting') as ServerInstance['state'] } : s)));
+          notify(`${srv.name} started`, 'Server is starting.', 'success');
+        })
+        .catch((err: any) => {
+          setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'offline' } : s)));
+          notify('Start failed', err?.message || 'Could not start server.', 'error');
+        });
     } else if (action === 'stop' || action === 'kill') {
-      setServers((prev) =>
-        prev.map((s) =>
-          s.id === serverId
-            ? { ...s, state: 'offline', cpuUsagePct: 0, ramUsageMb: 0, playersOnline: 0, uptime: 'Offline' }
-            : s
-        )
-      );
-      appendLog(serverId, {
-        level: action === 'kill' ? 'WARN' : 'SYSTEM',
-        source: 'SilentPanel',
-        message: action === 'kill' ? 'Process terminated with SIGKILL.' : 'Server stopped gracefully.',
-      });
-      notify(`${srv.name} ${action === 'kill' ? 'killed' : 'stopped'}`, undefined, action === 'kill' ? 'warning' : 'info');
+      setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'stopping' } : s)));
+      const call = action === 'kill' ? serversApi.kill(serverId) : serversApi.stop(serverId);
+      call
+        .then(() => {
+          setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'offline', playersOnline: 0 } : s)));
+          notify(`${srv.name} ${action === 'kill' ? 'killed' : 'stopped'}`, undefined, action === 'kill' ? 'warning' : 'info');
+        })
+        .catch((err: any) => {
+          setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'offline' } : s)));
+          notify(`${action} failed`, err?.message || 'Could not stop server.', 'error');
+        });
     } else if (action === 'restart') {
       setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'starting' } : s)));
-      appendLog(serverId, { level: 'SYSTEM', source: 'SilentPanel', message: 'Restart requested — flushing world chunks...' });
-      setTimeout(() => {
-        setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'running', uptime: '0m 05s' } : s)));
-        appendLog(serverId, { level: 'SYSTEM', source: 'SilentPanel', message: 'Restart complete.' });
-        notify(`${srv.name} restarted`, undefined, 'success');
-      }, 750);
+      serversApi.restart(serverId)
+        .then((res: any) => {
+          setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: (res?.state === 'running' ? 'running' : 'starting') as ServerInstance['state'] } : s)));
+          notify(`${srv.name} restarted`, undefined, 'success');
+        })
+        .catch((err: any) => {
+          setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'offline' } : s)));
+          notify('Restart failed', err?.message || 'Could not restart server.', 'error');
+        });
     }
   };
 
   const handleSendCommand = (serverId: string, cmd: string) => {
     appendLog(serverId, { level: 'CMD', source: 'Admin', message: `> ${cmd}` });
+    if (getToken()) {
+      serversApi.command(serverId, cmd)
+        .then((res: any) => {
+          if (res?.output) appendLog(serverId, { level: 'INFO', source: 'Server', message: res.output });
+        })
+        .catch((err: any) => {
+          appendLog(serverId, { level: 'ERROR', source: 'SilentPanel', message: err?.message || 'Command failed.' });
+        });
+      return;
+    }
     const lower = cmd.toLowerCase();
     if (lower === 'tps') {
       const s = servers.find((x) => x.id === serverId);
@@ -396,6 +429,15 @@ export default function App() {
             }}
             onOpenServer={handleOpenServer}
             onNotify={notify}
+            onDeleteNode={async (nodeId) => {
+              try {
+                await nodesApi.remove(nodeId);
+                setNodes((prev) => prev.filter((n) => n.id !== nodeId));
+                notify('Node deleted', 'Node removed from the panel.', 'success');
+              } catch (err: any) {
+                notify('Delete failed', err?.message || 'Could not delete node.', 'error');
+              }
+            }}
           />
         );
       case 'allocations':
@@ -418,6 +460,15 @@ export default function App() {
             allocations={allocations}
             onCreateServer={(srv) => setServers((prev) => [srv, ...prev])}
             onOpenServer={handleOpenServer}
+            onReinstallServer={async (serverId, software, version) => {
+              try {
+                await serversApi.reinstall(serverId, { software: software.toLowerCase(), version });
+                setServers((prev) => prev.map((s) => (s.id === serverId ? { ...s, state: 'installing', software, version } : s)));
+                notify('Reinstall started', `${software} ${version} is installing.`, 'success');
+              } catch (err: any) {
+                notify('Reinstall failed', err?.message || 'Could not reinstall server.', 'error');
+              }
+            }}
             onSwitchMode={(m) => setAdminRoute(m === 'create' ? 'create-server' : 'servers')}
             onNotify={notify}
           />
@@ -546,9 +597,12 @@ export default function App() {
             setWorkspace('admin');
             setAdminRoute('dashboard');
             try {
-              const [ns, as, ss] = await Promise.all([nodesApi.list(), allocationsApi.list(), serversApi.list()]);
+              const ns = await nodesApi.list();
+              const nodeMap = new Map(ns.map((n: any) => [n.id, n.name]));
               setNodes(ns.map(mapNode));
-              setAllocations(as.map(mapAllocation));
+              const as = await allocationsApi.list();
+              setAllocations(as.map((a: any) => mapAllocation(a, nodeMap)));
+              const ss = await serversApi.list();
               setServers(ss.map(mapServer));
             } catch {}
           }}
