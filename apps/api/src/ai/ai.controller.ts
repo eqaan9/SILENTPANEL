@@ -49,7 +49,7 @@ export class AiController {
       const { cfg, key } = await this.svc.resolveConfig(req.user.sub, {
         provider: body.provider, model: body.model, baseUrl: body.baseUrl, apiKey: body.apiKey,
       });
-      const context = await this.svc.contextForPublic(body.serverId, req.user.sub);
+      const context = await this.svc.contextFor(body.serverId, req.user.sub);
       const system = [
         'You are the SILENTPANEL assistant for a Minecraft hosting panel.',
         'Give short, accurate, practical answers. Never claim an action was executed.',
@@ -57,7 +57,7 @@ export class AiController {
       ].filter(Boolean).join('\n');
 
       if (cfg.provider === 'gemini') {
-        const base = cfg.baseUrl || this.svc.defaultBaseUrlPublic('gemini');
+        const base = cfg.baseUrl || this.svc.defaultBaseUrl('gemini');
         const r = await fetch(`${base}/models/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -83,7 +83,7 @@ export class AiController {
           }
         }
       } else {
-        const base = (cfg.provider === 'openai' || cfg.provider === 'openai-compatible' ? (cfg.baseUrl || this.svc.defaultBaseUrlPublic('openai')) : this.svc.defaultBaseUrlPublic(cfg.provider)).replace(/\/$/, '');
+        const base = (cfg.provider === 'openai' || cfg.provider === 'openai-compatible' ? (cfg.baseUrl || this.svc.defaultBaseUrl('openai')) : this.svc.defaultBaseUrl(cfg.provider)).replace(/\/$/, '');
         const r = await fetch(`${base}/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },

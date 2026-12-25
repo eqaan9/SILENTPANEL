@@ -57,17 +57,14 @@ export class AiService {
     return 'OPENAI_API_KEY';
   }
 
-  private defaultBaseUrl(provider: string) {
+  defaultBaseUrl(provider: string) {
     if (provider === 'gemini') return 'https://generativelanguage.googleapis.com/v1beta';
     if (provider === 'openrouter') return 'https://openrouter.ai/api/v1';
     if (provider === 'ollama') return 'http://127.0.0.1:11434/v1';
     return 'https://api.openai.com/v1';
   }
 
-  async contextForPublic(serverId?: string, userId?: string) { return this.contextFor(serverId, userId); }
-  defaultBaseUrlPublic(provider: string) { return this.defaultBaseUrl(provider); }
-
-  private async contextFor(serverId?: string, userId?: string) {
+  async contextFor(serverId?: string, userId?: string) {
     if (!serverId) return '';
     const user = userId ? await prisma.user.findUnique({ where: { id: userId }, select: { role: { select: { name: true } } } }) : null;
     const admin = user?.role.name === 'owner' || user?.role.name === 'administrator';
