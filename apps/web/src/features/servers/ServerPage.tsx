@@ -14,6 +14,8 @@ import {
   Puzzle,
   Terminal,
   Users,
+  Globe,
+  Sparkles,
 } from 'lucide-react'
 import { Tabs } from '@/components/ui/tabs'
 import { StatusBadge } from '@/components/ui/badges'
@@ -28,11 +30,13 @@ import { SettingsTab } from '@/features/servers/tabs/SettingsTab'
 import { SubusersTab } from '@/features/servers/tabs/SubusersTab'
 import { PlayersTab } from '@/features/servers/tabs/PlayersTab'
 import { AddonsTab } from '@/features/servers/tabs/AddonsTab'
+import { NetworkTab } from '@/features/servers/tabs/NetworkTab'
+import { AiTab } from '@/features/servers/tabs/AiTab'
 import { useAuth } from '@/store/AuthProvider'
 import { useData } from '@/store/DataProvider'
 import { formatDate, formatMemory } from '@/lib/utils'
 
-const TAB_IDS = ['overview', 'console', 'files', 'backups', 'players', 'addons', 'settings', 'subusers'] as const
+const TAB_IDS = ['overview', 'console', 'files', 'backups', 'players', 'addons', 'network', 'ai', 'settings', 'subusers'] as const
 type TabId = (typeof TAB_IDS)[number]
 
 export function ServerPage() {
@@ -203,6 +207,8 @@ export function ServerPage() {
             { id: 'backups', label: 'Backups', icon: <Archive />, count: server.backups.length },
             { id: 'players', label: 'Players', icon: <Users /> },
             { id: 'addons', label: 'Add-ons', icon: <Puzzle /> },
+            { id: 'network', label: 'Network', icon: <Globe /> },
+            { id: 'ai', label: 'AI', icon: <Sparkles /> },
             { id: 'settings', label: 'Settings', icon: <Settings /> },
             { id: 'subusers', label: 'Subusers', icon: <Users />, count: server.subusers.length },
           ]}
@@ -215,6 +221,8 @@ export function ServerPage() {
       {activeTab === 'backups' ? <BackupsTab server={server} /> : null}
       {activeTab === 'players' ? <PlayersTab server={server} /> : null}
       {activeTab === 'addons' ? <AddonsTab server={server} /> : null}
+      {activeTab === 'network' ? <NetworkTab server={server} /> : null}
+      {activeTab === 'ai' ? <AiTab server={server} /> : null}
       {activeTab === 'settings' ? <SettingsTab server={server} /> : null}
       {activeTab === 'subusers' ? <SubusersTab server={server} /> : null}
     </div>

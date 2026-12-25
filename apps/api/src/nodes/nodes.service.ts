@@ -58,14 +58,15 @@ export class NodesService {
   async create(data: any) {
     if (!data?.name) throw new BadRequestException('Name is required');
     const mode = data.connectionMode === 'direct' ? 'direct' : 'outbound';
-    if (mode === 'direct' && !data.publicAddress) throw new BadRequestException('Public address is required for direct nodes');
+    const publicAddress = data.publicAddress || data.hostname || null;
+    if (mode === 'direct' && !publicAddress) throw new BadRequestException('Public address or hostname is required for direct nodes');
     const node = await prisma.node.create({
       data: {
         name: data.name,
         description: data.description,
         location: data.location,
         connectionMode: mode,
-        publicAddress: data.publicAddress || null,
+        publicAddress: publicAddress,
         privateAddress: data.privateAddress,
         hostname: data.hostname || null,
         cpuCores: data.cpuCores ?? 0,
