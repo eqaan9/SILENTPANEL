@@ -343,3 +343,58 @@ git_repo() {
   local dir="$1"; shift
   git -c safe.directory="$dir" -C "$dir" "$@"
 }
+
+# Returns success when a path is a generated build artifact that may be discarded
+# during an update without risking source code or deployment configuration.
+is_known_generated_artifact() {
+  case "$1" in
+    *.tsbuildinfo) return 0 ;;
+    dist|dist/*) return 0 ;;
+    node_modules|node_modules/*) return 0 ;;
+    .next|.next/*) return 0 ;;
+    .cache|.cache/*) return 0 ;;
+    *.log) return 0 ;;
+    apps/api/dist|apps/api/dist/*) return 0 ;;
+    apps/web/dist|apps/web/dist/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Prepare a git checkout for a fast-forward update.
+# Reverts only known generated artifacts. Stops on genuine tracked changes.
+prepare_git_update() {
+  local dir="$1"
+  local -a changed=() generated=() genuine=()
+  local file
+
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    changed+=("$file")
+  done < <({ git_repo "$dir" diff --name-only 2>/dev/null || true; git_repo "$dir" diff --cached --name-only 2>/dev/null || true; } | sort -u)
+
+  for file in ${changed[@]+"${changed[@]}"}; do
+    if is_known_generated_artifact "$file"; then
+      generated+=("$file")
+    else
+      genuine+=("$file")
+    fi
+  done
+
+  if [ "${#generated[@]}" -gt 0 ]; then
+    info "Reverting generated build artifacts before update:"
+    for file in "${generated[@]}"; do
+      info "  $file"
+      git_repo "$dir" checkout HEAD -- "$file" >/dev/null 2>&1 || warn "Could not revert generated artifact: $file"
+    done
+  fi
+
+  if [ "${#genuine[@]}" -gt 0 ]; then
+    err "Update stopped: tracked files have local changes."
+    err "Review or commit these files before updating:"
+    for file in "${genuine[@]}"; do
+      err "  - $file"
+    done
+    return 1
+  fi
+  return 0
+}

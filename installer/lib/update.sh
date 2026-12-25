@@ -43,6 +43,12 @@ run_update() {
   umask 077; cp "$env_file" "$cfg_backup"; chmod 600 "$cfg_backup"; umask 022
   ok "Configuration saved: ${cfg_backup}"
 
+  section "Checking local changes"
+  if ! prepare_git_update "$app_dir"; then
+    die "Update stopped before fetching. Previous commit ${prev_commit} is unchanged."
+  fi
+  ok "No blocking local changes"
+
   section "Fetching code"
   if ! git_repo "$app_dir" fetch --all --prune; then
     die "git fetch failed. Check network access and repository permissions."
@@ -60,7 +66,7 @@ run_update() {
   node_options="$(build_node_options)"
   export NODE_OPTIONS="$node_options"
   if ! (cd "$app_dir" && npm install --no-audit --no-fund); then
-    die "npm install failed. Code is at the new commit, services were not restarted. Recovery: cd ${app_dir} && git reset --hard ${prev_commit} && npm install"
+    die "npm install failed. Code is at the new commit, services were not restarted. Recovery: cd ${app_dir} && git checkout ${prev_commit} && npm install"
   fi
   ok "Dependencies installed"
 
@@ -81,7 +87,7 @@ run_update() {
   section "Build"
   if ! (cd "$app_dir" && VITE_API_BASE_URL=/api/v1 NEXT_PUBLIC_API_URL=/api/v1 npm run build); then
     err "Build failed. Services were not restarted."
-    info "Recovery: cd ${app_dir} && git reset --hard ${prev_commit} && VITE_API_BASE_URL=/api/v1 NEXT_PUBLIC_API_URL=/api/v1 npm run build"
+    info "Recovery: cd ${app_dir} && git checkout ${prev_commit} && VITE_API_BASE_URL=/api/v1 NEXT_PUBLIC_API_URL=/api/v1 npm run build"
     die "Update failed at build step. Previous config backup: ${cfg_backup}"
   fi
   [ -f "$app_dir/apps/api/dist/main.js" ] || die "API build output missing"
@@ -97,7 +103,7 @@ run_update() {
   configure_nginx "$(refresh_nginx_domain)"
   if ! start_panel_services; then
     err "Services did not become healthy after update."
-    info "Recovery: cd ${app_dir} && git reset --hard ${prev_commit} && npm install && npm run build && systemctl restart silentpanel-api silentpanel-web"
+    info "Recovery: cd ${app_dir} && git checkout ${prev_commit} && npm install && npm run build && systemctl restart silentpanel-api silentpanel-web"
     die "Update failed health checks. Config backup: ${cfg_backup}"
   fi
   ok "Update complete (${prev_commit} -> $(git_repo "$app_dir" rev-parse --short HEAD))"

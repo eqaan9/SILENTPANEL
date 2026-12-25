@@ -16,6 +16,8 @@ clone_or_update_repo() {
     if git_repo "$APP_DIR" fetch --all --prune >/dev/null 2>&1; then
       if [ "${SKIP_REPO_PULL:-0}" = "1" ]; then
         info "Skipping repository pull (SKIP_REPO_PULL=1)"
+      elif ! prepare_git_update "$APP_DIR"; then
+        warn "Local changes prevent updating ${APP_DIR}. Keeping the current checked-out code."
       elif ! git_repo "$APP_DIR" pull --ff-only >/dev/null 2>&1; then
         warn "Could not fast-forward ${APP_DIR}. Keeping the current checked-out code."
       else
