@@ -11,6 +11,7 @@ import { useMinecraftVersions } from '@/hooks/useMinecraftVersions'
 import { nodeAllocations } from '@/features/servers/server-utils'
 import { formatMemory, formatStorage } from '@/lib/utils'
 import { CPU_OPTIONS, DISK_OPTIONS_GB, MEMORY_OPTIONS_MB, SOFTWARE_LIST, type ServerSoftware } from '@/types'
+import { compatibleJavaVersions, recommendedJavaVersion } from '@/lib/java'
 
 export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { user } = useAuth()
@@ -25,6 +26,7 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
   const memoryId = useId()
   const cpuId = useId()
   const diskId = useId()
+  const javaId = useId()
 
   const onlineNodes = useMemo(() => data.nodes.filter((node) => node.status === 'online'), [data.nodes])
   const [name, setName] = useState('')
@@ -34,6 +36,7 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
   const [memoryMb, setMemoryMb] = useState(2048)
   const [cpuCores, setCpuCores] = useState(1)
   const [diskGb, setDiskGb] = useState(15)
+  const [javaVersion, setJavaVersion] = useState('21')
   const [eula, setEula] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -48,6 +51,7 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
     setMemoryMb(2048)
     setCpuCores(1)
     setDiskGb(15)
+    setJavaVersion('21')
     setEula(false)
     setError(null)
     setSubmitting(false)
@@ -56,6 +60,14 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
   useEffect(() => {
     if (versions.length > 0 && !versions.includes(version)) setVersion(versions[0])
   }, [versions, version])
+
+  const compatibleJava = useMemo(() => compatibleJavaVersions(software, version), [software, version])
+  const recommendedJava = useMemo(() => recommendedJavaVersion(software, version), [software, version])
+
+  useEffect(() => {
+    if (compatibleJava.length === 0) return
+    if (!compatibleJava.includes(javaVersion)) setJavaVersion(compatibleJava[0])
+  }, [compatibleJava, javaVersion])
 
   const selectedNode = data.nodes.find((node) => node.id === nodeId)
   const allocation = selectedNode ? nodeAllocations(selectedNode, data.servers) : null
@@ -80,6 +92,7 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
     if (trimmed.length < 3 || trimmed.length > 32) return setError('Server name must be 3–32 characters long.')
     if (!nodeId) return setError('Choose an online node to host your server.')
     if (!version) return setError(versionsLoading ? 'Wait for Minecraft versions to finish loading.' : 'Choose a Minecraft version.')
+    if (!javaVersion || !compatibleJava.includes(javaVersion)) return setError('Choose a compatible Java runtime for this Minecraft version.')
     if (!eula) return setError('Accept the Minecraft EULA before deploying a server.')
     setSubmitting(true)
     try {
@@ -89,6 +102,7 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
         nodeId,
         software,
         version,
+        javaVersion,
         memoryMb,
         cpuCores,
         diskGb,
@@ -156,6 +170,13 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
             </div>
           </Field>
         </div>
+
+        <Field label="Java runtime" htmlFor={javaId} hint={version ? `Recommended: Java ${recommendedJava}. Compatible runtimes: ${compatibleJava.map((item) => `Java ${item}`).join(', ')}.` : 'Choose a Minecraft version first.'}>
+          <Select id={javaId} value={javaVersion} onChange={(event) => { setJavaVersion(event.target.value); setError(null) }} disabled={submitting || compatibleJava.length === 0}>
+            {compatibleJava.length === 0 ? <option value="">No compatible runtime</option> : null}
+            {compatibleJava.map((item) => <option key={item} value={item}>Java {item}{item === recommendedJava ? ' (recommended)' : ''}</option>)}
+          </Select>
+        </Field>
 
         <Field label="Node" htmlFor={nodeIdField} hint={selectedNode && location ? `${selectedNode.name} · ${location.name}, ${location.country}` : 'Only online nodes can receive new servers.'}>
           <Select id={nodeIdField} value={nodeId} onChange={(event) => { setNodeId(event.target.value); setError(null) }} disabled={submitting || onlineNodes.length === 0}>

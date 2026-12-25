@@ -28,6 +28,25 @@ export class MinecraftService {
     ];
   }
 
+  minJavaForMinecraftVersion(version: string): number {
+    const parts = String(version ?? '').trim().split('.');
+    const major = Number(parts[0]) || 1;
+    const minor = Number(parts[1]) || 0;
+    const patch = Number(parts[2]) || 0;
+    if (major > 1) return 21;
+    if (minor >= 21) return 21;
+    if (minor === 20 && patch >= 5) return 21;
+    if (minor >= 17) return 17;
+    return 8;
+  }
+
+  compatibleJavaVersions(software: string, version: string): { id: string; name: string; lts: boolean }[] {
+    const min = this.minJavaForMinecraftVersion(version);
+    const normalizedSoftware = String(software ?? '').toLowerCase();
+    const required = normalizedSoftware.includes('velocity') || normalizedSoftware.includes('waterfall') ? Math.max(min, 17) : min;
+    return this.javaVersions().filter((java) => Number(java.id) >= required);
+  }
+
   private sortVersions(list: string[]): string[] {
     const unique = [...new Set(list.filter((v) => /^\d+\.\d+(\.\d+)?$/.test(v)))];
     return unique.sort((a, b) => {

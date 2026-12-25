@@ -1,4 +1,4 @@
-import { IsString, IsInt, IsNumber, Min, Max, IsOptional, IsObject } from 'class-validator';
+import { IsString, IsInt, IsNumber, Min, Max, IsOptional, IsObject, IsIn } from 'class-validator';
 
 export class CreateServerDto {
   @IsString()
@@ -14,6 +14,7 @@ export class CreateServerDto {
   version!: string;
 
   @IsString()
+  @IsIn(['8', '11', '17', '21'])
   javaVersion!: string;
 
   @IsInt()

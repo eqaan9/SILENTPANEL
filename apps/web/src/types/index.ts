@@ -108,6 +108,7 @@ export interface Server {
   status: ServerStatus
   software: ServerSoftware
   version: string
+  javaVersion?: string
   memoryMb: number
   cpuCores: number
   diskGb: number
@@ -217,6 +218,7 @@ export interface CreateServerInput {
   nodeId: string
   software: ServerSoftware
   version: string
+  javaVersion: string
   memoryMb: number
   cpuCores: number
   diskGb: number

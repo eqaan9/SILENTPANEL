@@ -13,6 +13,11 @@ export class MinecraftController {
   @Get('java-versions')
   javaVersions() { return this.svc.javaVersions(); }
 
+  @Get('compatible-java')
+  compatibleJava(@Query('software') software?: string, @Query('version') version?: string) {
+    return this.svc.compatibleJavaVersions(software ?? '', version ?? '');
+  }
+
   @Get('versions')
   versions(@Query('software') software?: string) { return this.svc.versions(software); }
 }

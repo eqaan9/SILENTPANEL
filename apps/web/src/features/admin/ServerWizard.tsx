@@ -46,6 +46,7 @@ import {
   type Server,
   type ServerSoftware,
 } from '@/types'
+import { compatibleJavaVersions, recommendedJavaVersion } from '@/lib/java'
 
 const STEPS = [
   { id: 1, label: 'Name & owner', hint: 'Give the server a name and choose who owns it.' },
@@ -78,6 +79,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
   const [memoryMb, setMemoryMb] = useState(4096)
   const [cpuCores, setCpuCores] = useState(2)
   const [diskGb, setDiskGb] = useState(25)
+  const [javaVersion, setJavaVersion] = useState('21')
   const [error, setError] = useState<string | null>(null)
   const [created, setCreated] = useState<Server | null>(null)
   const { versions, loading: versionsLoading, error: versionsError, refresh: refreshVersions } = useMinecraftVersions(software, open)
@@ -110,6 +112,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
     setMemoryMb(4096)
     setCpuCores(2)
     setDiskGb(25)
+    setJavaVersion('21')
     setError(null)
     setCreated(null)
     // Reset whenever the wizard is opened.
@@ -147,6 +150,14 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
 
   const joinPreview = 'Assigned automatically from available node allocations'
 
+  const compatibleJava = useMemo(() => compatibleJavaVersions(software, version), [software, version])
+  const recommendedJava = useMemo(() => recommendedJavaVersion(software, version), [software, version])
+
+  useEffect(() => {
+    if (compatibleJava.length === 0) return
+    if (!compatibleJava.includes(javaVersion)) setJavaVersion(compatibleJava[0])
+  }, [compatibleJava, javaVersion])
+
   if (!user) return null
 
   const validateStep = (index: number): string | null => {
@@ -165,6 +176,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
     if (index === 2) {
       if (!versionsLoading && versions.length === 0) return versionsError || 'No Minecraft versions are available for this software right now.'
       if (!version || !versions.includes(version)) return 'Choose a supported version for this software.'
+      if (!javaVersion || !compatibleJava.includes(javaVersion)) return 'Choose a compatible Java runtime for this Minecraft version.'
       return null
     }
     if (index === 3) {
@@ -218,6 +230,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
         nodeId,
         software,
         version,
+        javaVersion,
         memoryMb,
         cpuCores,
         diskGb,
@@ -255,6 +268,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
     setMemoryMb(4096)
     setCpuCores(2)
     setDiskGb(25)
+    setJavaVersion('21')
     setError(null)
     setCreated(null)
   }
@@ -685,6 +699,29 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
                     </Select>
                     {versionsError ? <p className="field-hint text-danger">{versionsError}</p> : <p className="field-hint">{versions.length} versions loaded from the {software} provider. {software} {version || '—'} will be installed to a fresh server directory when the server is provisioned.</p>}
                   </div>
+
+                  <div>
+                    <label htmlFor="java-version-field" className="field-label">Java runtime</label>
+                    <Select
+                      id="java-version-field"
+                      value={javaVersion}
+                      onChange={(event) => { setJavaVersion(event.target.value); setError(null) }}
+                      disabled={versionsLoading || versions.length === 0 || compatibleJava.length === 0}
+                      className="mt-1.5"
+                    >
+                      {compatibleJava.length === 0 ? <option value="">No compatible runtime</option> : null}
+                      {compatibleJava.map((item) => (
+                        <option key={item} value={item}>
+                          Java {item}{item === recommendedJava ? ' (recommended)' : ''}
+                        </option>
+                      ))}
+                    </Select>
+                    <p className="field-hint">
+                      {version
+                        ? `Recommended: Java ${recommendedJava}. Compatible runtimes: ${compatibleJava.map((item) => `Java ${item}`).join(', ')}.`
+                        : 'Choose a Minecraft version first.'}
+                    </p>
+                  </div>
                 </div>
               ) : null}
 
@@ -806,6 +843,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
                       stepIndex: 2,
                       rows: [
                         ['Software', `${software} ${version}`],
+                        ['Java runtime', `Java ${javaVersion}`],
                         ['Description', SOFTWARE_META[software].tagline],
                       ] as [string, string][],
                     },
