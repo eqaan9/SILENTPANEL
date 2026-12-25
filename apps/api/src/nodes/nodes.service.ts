@@ -67,6 +67,7 @@ export class NodesService {
         connectionMode: mode,
         publicAddress: data.publicAddress || null,
         privateAddress: data.privateAddress,
+        hostname: data.hostname || null,
         cpuCores: data.cpuCores ?? 0,
         memoryMb: data.memoryMb ?? 0,
         diskMb: data.diskMb ?? 0,
@@ -83,7 +84,7 @@ export class NodesService {
   async update(id: string, input: any) {
     const node = await prisma.node.findUnique({ where: { id } });
     if (!node) throw new NotFoundException('Node not found');
-    const allowed = ['name', 'description', 'location', 'connectionMode', 'maintenance', 'publicAddress', 'privateAddress', 'agentVersion', 'cpuCores', 'memoryMb', 'diskMb', 'diskType', 'sftpAddress', 'sftpPort', 'servicePort', 'tlsStatus'];
+    const allowed = ['name', 'description', 'location', 'connectionMode', 'maintenance', 'publicAddress', 'privateAddress', 'hostname', 'agentVersion', 'cpuCores', 'memoryMb', 'diskMb', 'diskType', 'sftpAddress', 'sftpPort', 'servicePort', 'tlsStatus'];
     const data: any = {};
     for (const k of allowed) if (input?.[k] !== undefined) data[k] = input[k];
     const updated = await prisma.node.update({ where: { id }, data });

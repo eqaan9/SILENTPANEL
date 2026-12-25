@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { api, downloadFile } from '@/lib/api';
 import { useAuth } from '@/store/AuthProvider';
+import { useToast } from '@/store/ToastProvider';
 import type {
   AccentColor,
   ActivityItem,
@@ -266,6 +267,7 @@ function emptyData(settings: PanelSettings, user: User | null): PanelData {
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const { user, isAdmin, adminVerified } = useAuth();
+  const toast = useToast();
   const [state, setState] = useState<DataState>({ data: emptyData(defaultSettings(), null), loading: true, error: null });
   const serversRef = useRef<Server[]>([]);
   const nodesRef = useRef<Node[]>([]);
@@ -332,7 +334,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           diskUsedGb: metric ? Number(metric.diskUsedGb) || 0 : 0,
           connectionMode: n.connectionMode === 'direct' ? 'direct' : 'outbound',
           enrollment: n.hasSecret || n.status === 'online' ? 'enrolled' : n.status === 'error' ? 'failed' : 'pending',
-          hostname: n.publicAddress || '',
+          hostname: n.hostname || n.publicAddress || '',
           bindAddress: n.privateAddress || '',
           port: n.servicePort || 8443,
           sftpAddress: n.sftpAddress || '',
@@ -350,6 +352,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
       });
 
       const servers: Server[] = serversRaw.map(mapServerBase);
+      // Detect node status transitions and notify the user.
+      const prevNodes = nodesRef.current;
+      if (prevNodes.length && user) {
+        for (const n of nodes) {
+          const prev = prevNodes.find((p) => p.id === n.id);
+          if (!prev || prev.status === n.status) continue;
+          if (n.status === 'offline') toast.error('Node offline', `${n.name} is offline.`);
+          else if (n.status === 'online' && prev.status !== 'online') toast.success('Node online', `${n.name} is back online.`);
+        }
+      }
       serversRef.current = servers;
       nodesRef.current = nodes;
       locationsRef.current = locations;
@@ -652,7 +664,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             description: input.description,
             location: location?.code || location?.name || input.locationId,
             connectionMode: input.connectionMode,
-            publicAddress: input.hostname || undefined,
+            hostname: input.hostname || undefined,
             privateAddress: input.bindAddress || undefined,
             cpuCores: input.cpuCores,
             memoryMb: input.memoryGb * 1024,
@@ -683,8 +695,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           delete body.diskGb;
         }
         if (patch.hostname !== undefined) {
-          body.publicAddress = patch.hostname;
-          delete body.hostname;
+          body.hostname = patch.hostname;
         }
         if (patch.bindAddress !== undefined) {
           body.privateAddress = patch.bindAddress;

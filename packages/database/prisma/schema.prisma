@@ -92,6 +92,7 @@ model Node {
   connectionMode String  @default("outbound")
   publicAddress  String?
   privateAddress String?
+  hostname      String?
   agentVersion  String?
   status        NodeStatus @default(offline)
   maintenance   Boolean  @default(false)
