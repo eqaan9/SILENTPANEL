@@ -78,7 +78,7 @@ export class ServersController {
   sync(@Param('id') id: string, @Req() req: any) { const c = this.ctx(req); return this.svc.syncState(id, c.userId, c.isAdmin, c.role); }
 
   @Post(':id/reinstall')
-  reinstall(@Param('id') id: string, @Req() req: any, @Body() body: { software?: string; version?: string }) {
+  reinstall(@Param('id') id: string, @Req() req: any, @Body() body: { software?: string; version?: string; confirm?: boolean; backup?: boolean }) {
     const c = this.ctx(req);
     return this.svc.reinstall(id, c.userId, c.isAdmin, c.role, body);
   }

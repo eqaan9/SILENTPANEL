@@ -532,12 +532,24 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
-  async reinstall(id: string, userId: string, isAdmin: boolean, role: string, data?: { software?: string; version?: string }) {
+  async reinstall(id: string, userId: string, isAdmin: boolean, role: string, data?: { software?: string; version?: string; confirm?: boolean; backup?: boolean }) {
+    if (!data?.confirm) throw new BadRequestException('Confirmation is required to reinstall server software.');
     const s = await this.get(id, userId, isAdmin, role);
     const update: any = { state: 'installing', containerId: null, lastStateChange: new Date() };
     if (data?.software) update.software = String(data.software).toLowerCase();
     if (data?.version) update.version = String(data.version).trim();
     await prisma.server.update({ where: { id }, data: update });
+
+    // Create a safety backup before touching the container (best effort).
+    if (data?.backup !== false && s.containerId) {
+      try {
+        const name = `pre-reinstall-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+        const b: any = await this.agent.backupCreate(s.nodeId, id, name);
+        await prisma.backup.create({
+          data: { serverId: id, name, size: BigInt(b?.size ?? 0), storage: 'local', location: b?.location ?? '', checksum: b?.checksum ?? null, status: 'completed', completedAt: new Date() },
+        }).catch(() => {});
+      } catch {}
+    }
 
     // Stop and remove the old container; the volume is preserved so world data survives.
     if (s.containerId) {

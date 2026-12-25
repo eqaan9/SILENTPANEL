@@ -1,12 +1,14 @@
 import { Injectable, ServiceUnavailableException, BadRequestException } from '@nestjs/common';
 import { SettingsService } from '../settings/settings.service';
+import { IntegrationsService } from '../integrations/integrations.service';
+import { encryptSecret } from '../integrations/integrations.service';
 import { prisma } from '../prisma';
 
 type AiConfig = { provider: string; model: string; baseUrl: string };
 
 @Injectable()
 export class AiService {
-  constructor(private readonly settings: SettingsService) {}
+  constructor(private readonly settings: SettingsService, private readonly integrations: IntegrationsService) {}
 
   private async config(): Promise<AiConfig> {
     const stored = await this.settings.get<any>('ai', {});
@@ -85,16 +87,58 @@ export class AiService {
     ].join('\n');
   }
 
+  async getUserConfig(userId: string): Promise<{ configured: boolean; provider?: string; model?: string; baseUrl?: string; safetyMode?: string }> {
+    if (!userId) return { configured: false };
+    const rec = await this.integrations.get(userId, 'ai');
+    if (!rec?.encryptedData) return { configured: false };
+    try {
+      const cfg = JSON.parse(rec.encryptedData);
+      return { configured: Boolean(cfg?.apiKey), provider: cfg?.provider, model: cfg?.model, baseUrl: cfg?.baseUrl, safetyMode: cfg?.safetyMode };
+    } catch {
+      return { configured: false };
+    }
+  }
+
+  async saveUserConfig(userId: string, dto: { provider?: string; model?: string; baseUrl?: string; apiKey?: string; safetyMode?: string }) {
+    if (!userId) throw new BadRequestException('Login required');
+    const existing = await this.getUserConfig(userId);
+    const prev = await this.integrations.get(userId, 'ai');
+    let prevCfg: any = {};
+    if (prev?.encryptedData) { try { prevCfg = JSON.parse(prev.encryptedData); } catch {} }
+    const cfg = {
+      provider: (dto.provider || prevCfg.provider || 'openai').toLowerCase(),
+      model: dto.model || prevCfg.model || this.defaultModel((dto.provider || prevCfg.provider || 'openai').toLowerCase()),
+      baseUrl: dto.baseUrl ?? prevCfg.baseUrl ?? '',
+      apiKey: dto.apiKey || prevCfg.apiKey || '',
+      safetyMode: dto.safetyMode || prevCfg.safetyMode || 'read-only',
+    };
+    if (!cfg.apiKey) throw new BadRequestException('API key is required');
+    await this.integrations.save(userId, 'ai', JSON.stringify(cfg));
+    return { configured: true, provider: cfg.provider, model: cfg.model, baseUrl: cfg.baseUrl, safetyMode: cfg.safetyMode };
+  }
+
+  async removeUserConfig(userId: string) {
+    await this.integrations.remove(userId, 'ai');
+    return { configured: false };
+  }
+
   async chat(message: string, serverId?: string, userId?: string, override?: { provider?: string; model?: string; baseUrl?: string; apiKey?: string }): Promise<{ reply: string; provider: string; model: string }> {
     if (!message?.trim()) throw new BadRequestException('Message required');
     if (message.length > 4000) throw new BadRequestException('Message is too long');
     const baseCfg = await this.config();
+    let userCfg: any = { configured: false };
+    if (userId) {
+      const rec = await this.integrations.get(userId, 'ai');
+      if (rec?.encryptedData) {
+        try { userCfg = { configured: true, ...JSON.parse(rec.encryptedData) }; } catch {}
+      }
+    }
     const cfg: AiConfig = {
-      provider: (override?.provider || baseCfg.provider).toLowerCase(),
-      model: override?.model || baseCfg.model,
-      baseUrl: override?.baseUrl || baseCfg.baseUrl,
+      provider: (override?.provider || userCfg.provider || baseCfg.provider).toLowerCase(),
+      model: override?.model || userCfg.model || baseCfg.model,
+      baseUrl: override?.baseUrl || userCfg.baseUrl || baseCfg.baseUrl,
     };
-    const key = override?.apiKey || this.apiKey(cfg.provider);
+    const key = override?.apiKey || userCfg.apiKey || this.apiKey(cfg.provider);
     if (!key) {
       throw new ServiceUnavailableException(`AI is not configured. Provide an API key or set ${this.envKeyName(cfg.provider)} on the API server (provider: ${cfg.provider}).`);
     }
