@@ -9,6 +9,7 @@ import { useData } from '@/store/DataProvider'
 import { useToast } from '@/store/ToastProvider'
 import { useMinecraftVersions } from '@/hooks/useMinecraftVersions'
 import { nodeAllocations } from '@/features/servers/server-utils'
+import { api } from '@/lib/api'
 import { formatMemory, formatStorage } from '@/lib/utils'
 import { CPU_OPTIONS, DISK_OPTIONS_GB, MEMORY_OPTIONS_MB, SOFTWARE_LIST, type ServerSoftware } from '@/types'
 import { compatibleJavaVersions, recommendedJavaVersion } from '@/lib/java'
@@ -37,6 +38,8 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
   const [cpuCores, setCpuCores] = useState(1)
   const [diskGb, setDiskGb] = useState(15)
   const [javaVersion, setJavaVersion] = useState('21')
+  const [availableAllocations, setAvailableAllocations] = useState<any[]>([])
+  const [allocationsLoading, setAllocationsLoading] = useState(false)
   const [eula, setEula] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -55,7 +58,31 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
     setEula(false)
     setError(null)
     setSubmitting(false)
+    setAvailableAllocations([])
   }, [open, data.nodes])
+
+  useEffect(() => {
+    if (!open || !nodeId) {
+      setAvailableAllocations([])
+      return
+    }
+    let cancelled = false
+    setAllocationsLoading(true)
+    void (async () => {
+      try {
+        const raw = await api<any[]>(`/nodes/${nodeId}/allocations`)
+        if (cancelled) return
+        setAvailableAllocations((raw ?? []).filter((item: any) => !item.assigned))
+      } catch {
+        if (!cancelled) setAvailableAllocations([])
+      } finally {
+        if (!cancelled) setAllocationsLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [open, nodeId])
 
   useEffect(() => {
     if (versions.length > 0 && !versions.includes(version)) setVersion(versions[0])
@@ -93,6 +120,8 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
     if (!nodeId) return setError('Choose an online node to host your server.')
     if (!version) return setError(versionsLoading ? 'Wait for Minecraft versions to finish loading.' : 'Choose a Minecraft version.')
     if (!javaVersion || !compatibleJava.includes(javaVersion)) return setError('Choose a compatible Java runtime for this Minecraft version.')
+    if (allocationsLoading) return setError('Wait for allocations to finish loading.')
+    if (availableAllocations.length === 0) return setError('This node has no available allocations. An administrator must add capacity.')
     if (!eula) return setError('Accept the Minecraft EULA before deploying a server.')
     setSubmitting(true)
     try {
@@ -106,6 +135,7 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
         memoryMb,
         cpuCores,
         diskGb,
+        allocationId: availableAllocations[0]?.id,
       })
       toast.success('Server created', `${server.name} was requested from ${selectedNode?.name}. It starts when you press Start.`)
       onClose()
@@ -127,7 +157,7 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button variant="primary" type="submit" form={formId} loading={submitting} disabled={onlineNodes.length === 0 || versionsLoading || !version}>
+          <Button variant="primary" type="submit" form={formId} loading={submitting} disabled={onlineNodes.length === 0 || versionsLoading || !version || allocationsLoading || availableAllocations.length === 0}>
             {submitting ? 'Creating…' : 'Create server'}
           </Button>
         </>

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, ConflictException, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/common';
 import { prisma } from '../prisma';
 import { AgentClientService } from '../agent/agent-client.service';
 import * as crypto from 'crypto';
@@ -144,45 +144,53 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Node is offline');
     }
 
-    let allocation: any = null;
-    if (data.allocationId) {
-      allocation = await prisma.allocation.findUnique({ where: { id: data.allocationId } });
-      if (!allocation || allocation.nodeId !== node.id) throw new BadRequestException('Allocation does not belong to this node');
-      if (allocation.assigned) throw new BadRequestException('Allocation is already in use');
-    } else {
-      allocation = await prisma.allocation.findFirst({ where: { nodeId: node.id, assigned: false }, orderBy: { port: 'asc' } });
-      if (!allocation) throw new BadRequestException('No free allocation on this node. Add allocations first.');
-    }
-
     const rconPassword = crypto.randomBytes(18).toString('base64url');
-    const created = await prisma.server.create({
-      data: {
-        name,
-        ownerId: data.ownerId,
-        nodeId: node.id,
-        software,
-        version: data.version,
-        javaVersion: data.javaVersion,
-        memoryMb: data.memoryMb,
-        cpuLimit: data.cpuLimit,
-        diskMb: data.diskMb,
-        startupCmd: data.startupCmd,
-        state: 'installing',
-        lastStateChange: new Date(),
-        settings: { properties: { ...DEFAULT_PROPERTIES }, rconPassword, ...(data as any).joinAddress ? { joinAddress: (data as any).joinAddress } : {}, ...(data as any).description ? { description: (data as any).description } : {} },
-        primaryAllocationId: allocation.id,
-        allocations: { connect: { id: allocation.id } },
-      },
+    const created = await prisma.$transaction(async (tx) => {
+      let allocation: any = null;
+      if (data.allocationId) {
+        allocation = await tx.allocation.findUnique({ where: { id: data.allocationId } });
+        if (!allocation || allocation.nodeId !== node.id) throw new BadRequestException('Allocation does not belong to this node');
+        const reserved = await tx.allocation.updateMany({ where: { id: allocation.id, assigned: false }, data: { assigned: true, primary: true } });
+        if (reserved.count === 0) throw new ConflictException('Allocation is already in use');
+      } else {
+        allocation = await tx.allocation.findFirst({ where: { nodeId: node.id, assigned: false }, orderBy: { port: 'asc' } });
+        if (!allocation) throw new BadRequestException('No free allocation on this node. Add allocations first.');
+        const reserved = await tx.allocation.updateMany({ where: { id: allocation.id, assigned: false }, data: { assigned: true, primary: true } });
+        if (reserved.count === 0) throw new BadRequestException('No free allocation on this node. Add allocations first.');
+      }
+      const server = await tx.server.create({
+        data: {
+          name,
+          ownerId: data.ownerId,
+          nodeId: node.id,
+          software,
+          version: data.version,
+          javaVersion: data.javaVersion,
+          memoryMb: data.memoryMb,
+          cpuLimit: data.cpuLimit,
+          diskMb: data.diskMb,
+          startupCmd: data.startupCmd,
+          state: 'installing',
+          lastStateChange: new Date(),
+          settings: { properties: { ...DEFAULT_PROPERTIES }, rconPassword, ...(data as any).joinAddress ? { joinAddress: (data as any).joinAddress } : {}, ...(data as any).description ? { description: (data as any).description } : {} },
+          primaryAllocationId: allocation.id,
+          allocations: { connect: { id: allocation.id } },
+        },
+      });
+      await tx.allocation.update({ where: { id: allocation.id }, data: { serverId: server.id } });
+      return server;
     });
-    await prisma.allocation.update({ where: { id: allocation.id }, data: { assigned: true, primary: true } });
 
+    const allocation = created.primaryAllocationId ? await prisma.allocation.findUnique({ where: { id: created.primaryAllocationId } }) : null;
     try {
       const res: any = await this.agent.createContainer(node.id, this.containerPayload(created, allocation));
       await prisma.server.update({ where: { id: created.id }, data: { containerId: res?.containerId ?? null, state: 'offline' } });
       return this.get(created.id, data.ownerId, true, 'owner');
     } catch (e: any) {
       // Roll back so a failed node action does not leave a broken server behind.
-      await prisma.allocation.update({ where: { id: allocation.id }, data: { assigned: false, serverId: null, primary: false } }).catch(() => {});
+      if (created.primaryAllocationId) {
+        await prisma.allocation.update({ where: { id: created.primaryAllocationId }, data: { assigned: false, serverId: null, primary: false } }).catch(() => {});
+      }
       await prisma.server.delete({ where: { id: created.id } }).catch(() => {});
       throw new BadRequestException(`Node could not create the server container: ${e?.message ?? e}`);
     }
@@ -654,8 +662,10 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     const s = await prisma.server.findUnique({ where: { id } });
     if (!s) throw new NotFoundException('Server not found');
     if (!isAdmin && s.ownerId !== ownerId) throw new ForbiddenException('Not allowed');
-    const alloc = await prisma.allocation.findFirst({ where: { nodeId: s.nodeId, assigned: false } });
+    const alloc = await prisma.allocation.findFirst({ where: { nodeId: s.nodeId, assigned: false }, orderBy: { port: 'asc' } });
     if (!alloc) throw new BadRequestException('No free allocation on this node');
+    const reserved = await prisma.allocation.updateMany({ where: { id: alloc.id, assigned: false }, data: { assigned: true, primary: true } });
+    if (reserved.count === 0) throw new BadRequestException('No free allocation on this node');
     const created = await prisma.server.create({
       data: {
         name: newName,
@@ -673,7 +683,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
         allocations: { connect: { id: alloc.id } },
       },
     });
-    await prisma.allocation.update({ where: { id: alloc.id }, data: { assigned: true, primary: true } });
+    await prisma.allocation.update({ where: { id: alloc.id }, data: { serverId: created.id } }).catch(() => {});
     return created;
   }
 

@@ -47,6 +47,8 @@ import {
   type ServerSoftware,
 } from '@/types'
 import { compatibleJavaVersions, recommendedJavaVersion } from '@/lib/java'
+import { api } from '@/lib/api'
+import { NodeAllocationsPanel } from '@/features/nodes/NodeAllocationsPanel'
 
 const STEPS = [
   { id: 1, label: 'Name & owner', hint: 'Give the server a name and choose who owns it.' },
@@ -58,7 +60,7 @@ const STEPS = [
 
 export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { data, api, refresh } = useData()
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
 
@@ -80,6 +82,11 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
   const [cpuCores, setCpuCores] = useState(2)
   const [diskGb, setDiskGb] = useState(25)
   const [javaVersion, setJavaVersion] = useState('21')
+  const [allocationMode, setAllocationMode] = useState<'automatic' | 'manual'>('automatic')
+  const [availableAllocations, setAvailableAllocations] = useState<any[]>([])
+  const [allocationsLoading, setAllocationsLoading] = useState(false)
+  const [selectedAllocationId, setSelectedAllocationId] = useState('')
+  const [allocManagerOpen, setAllocManagerOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [created, setCreated] = useState<Server | null>(null)
   const { versions, loading: versionsLoading, error: versionsError, refresh: refreshVersions } = useMinecraftVersions(software, open)
@@ -113,6 +120,10 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
     setCpuCores(2)
     setDiskGb(25)
     setJavaVersion('21')
+    setAllocationMode('automatic')
+    setAvailableAllocations([])
+    setSelectedAllocationId('')
+    setAllocManagerOpen(false)
     setError(null)
     setCreated(null)
     // Reset whenever the wizard is opened.
@@ -130,6 +141,42 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
   const selectedNode = data.nodes.find((node) => node.id === nodeId)
   const allocation = selectedNode ? nodeAllocations(selectedNode, data.servers) : null
   const location = selectedNode ? data.locations.find((item) => item.id === selectedNode.locationId) : undefined
+
+  const loadAvailableAllocations = async (targetNodeId: string) => {
+    if (!targetNodeId) {
+      setAvailableAllocations([])
+      setSelectedAllocationId('')
+      return
+    }
+    setAllocationsLoading(true)
+    try {
+      const raw = await api<any[]>(`/nodes/${targetNodeId}/allocations`)
+      const available = (raw ?? []).filter((item: any) => !item.assigned)
+      setAvailableAllocations(available)
+      setSelectedAllocationId((prev) => {
+        if (available.length === 0) return ''
+        if (available.some((item: any) => item.id === prev)) return prev
+        return available[0].id
+      })
+    } catch {
+      setAvailableAllocations([])
+      setSelectedAllocationId('')
+    } finally {
+      setAllocationsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!open) return
+    void loadAvailableAllocations(nodeId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, nodeId])
+
+  useEffect(() => {
+    if (allocationMode === 'automatic' && availableAllocations.length > 0) {
+      setSelectedAllocationId(availableAllocations[0].id)
+    }
+  }, [allocationMode, availableAllocations])
 
   const validMemory = allocation ? MEMORY_OPTIONS_MB.filter((option) => option <= allocation.memoryFreeMb) : MEMORY_OPTIONS_MB
   const validCpu = allocation ? CPU_OPTIONS.filter((option) => option <= allocation.cpuFree) : CPU_OPTIONS
@@ -219,8 +266,19 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
     setStep((current) => current - 1)
   }
 
+  useEffect(() => {
+    if (!allocManagerOpen && open && nodeId) {
+      void loadAvailableAllocations(nodeId)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allocManagerOpen])
+
   const handleCreate = async () => {
     if (phase === 'creating') return
+    if (availableAllocations.length === 0 || !selectedAllocationId) {
+      setError('This node has no available allocations. Add allocations before creating a server.')
+      return
+    }
     setPhase('creating')
     setError(null)
     try {
@@ -234,6 +292,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
         memoryMb,
         cpuCores,
         diskGb,
+        allocationId: selectedAllocationId,
       })
       if (!mountedRef.current) return
       await refresh?.()
@@ -269,6 +328,10 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
     setCpuCores(2)
     setDiskGb(25)
     setJavaVersion('21')
+    setAllocationMode('automatic')
+    setAvailableAllocations([])
+    setSelectedAllocationId('')
+    setAllocManagerOpen(false)
     setError(null)
     setCreated(null)
   }
@@ -310,7 +373,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
             Back
           </Button>
         ) : null}
-        <Button variant="primary" onClick={goNext}>
+        <Button variant="primary" onClick={goNext} disabled={step === 4 && (availableAllocations.length === 0 || !selectedAllocationId)}>
           {step === 4 ? (
             <>
               <Rocket className="size-4" aria-hidden="true" />
@@ -327,6 +390,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
     )
 
   return (
+    <>
     <Modal
       open={open}
       onClose={requestClose}
@@ -621,6 +685,76 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
                       )
                     })}
                   </div>
+                  {selectedNode ? (
+                    <div className="mt-4 rounded-[var(--radius-control)] border border-border bg-secondary/25 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[12px] font-medium text-foreground">Allocation for this server</p>
+                        {isAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => setAllocManagerOpen(true)}
+                            className="text-[11.5px] font-medium text-primary hover:underline"
+                          >
+                            Manage allocations
+                          </button>
+                        ) : null}
+                      </div>
+                      {allocationsLoading ? (
+                        <p className="mt-2 text-[11.5px] text-muted-foreground">Loading allocations…</p>
+                      ) : availableAllocations.length === 0 ? (
+                        <div className="mt-2 space-y-2">
+                          <p className="text-[11.5px] text-warning">This node has no available allocations.</p>
+                          {isAdmin ? (
+                            <Button variant="secondary" size="sm" onClick={() => setAllocManagerOpen(true)}>
+                              Add allocations
+                            </Button>
+                          ) : (
+                            <p className="text-[11.5px] text-muted-foreground">An administrator must make capacity available before a server can be created.</p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="mt-3 space-y-3">
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setAllocationMode('automatic')}
+                              className={cn(
+                                'rounded-lg border px-3 py-1.5 text-[11.5px] font-medium transition-colors',
+                                allocationMode === 'automatic' ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-secondary',
+                              )}
+                            >
+                              Automatic
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAllocationMode('manual')}
+                              className={cn(
+                                'rounded-lg border px-3 py-1.5 text-[11.5px] font-medium transition-colors',
+                                allocationMode === 'manual' ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-secondary',
+                              )}
+                            >
+                              Manual
+                            </button>
+                          </div>
+                          {allocationMode === 'automatic' ? (
+                            <p className="text-[11.5px] text-muted-foreground">
+                              An available allocation ({availableAllocations[0]?.ip}:{availableAllocations[0]?.port}) will be assigned automatically.
+                            </p>
+                          ) : (
+                            <Field label="Available allocation" hint="Only unused allocations on this node can be selected.">
+                              <Select value={selectedAllocationId} onChange={(e) => setSelectedAllocationId(e.target.value)}>
+                                {availableAllocations.map((alloc: any) => (
+                                  <option key={alloc.id} value={alloc.id}>
+                                    {alloc.ip}:{alloc.port}{alloc.alias ? ` — ${alloc.alias}` : ''}
+                                  </option>
+                                ))}
+                              </Select>
+                            </Field>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
                   {selectedNode && location ? (
                     <p className="mt-3 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                       <MapPin className="size-3.5" aria-hidden="true" />
@@ -900,5 +1034,9 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
         </>
       )}
     </Modal>
+    <Modal open={allocManagerOpen} onClose={() => setAllocManagerOpen(false)} title={selectedNode ? `Allocations · ${selectedNode.name}` : 'Allocations'} size="xl">
+      {selectedNode ? <NodeAllocationsPanel nodeId={selectedNode.id} /> : null}
+    </Modal>
+    </>
   )
 }

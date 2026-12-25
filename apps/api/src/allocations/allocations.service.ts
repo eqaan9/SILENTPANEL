@@ -42,31 +42,33 @@ export class AllocationsService {
     return prisma.allocation.update({ where: { id: alloc.id }, data: { ...(data.alias !== undefined ? { alias: data.alias } : {}) } });
   }
 
-  async create(data: { nodeId: string; ip: string; port: number }) {
+  async create(data: { nodeId: string; ip: string; port: number; alias?: string | null }) {
     const node = await prisma.node.findUnique({ where: { id: data.nodeId } });
     if (!node) throw new NotFoundException('Node not found');
     const exists = await prisma.allocation.findUnique({
       where: { nodeId_ip_port: { nodeId: data.nodeId, ip: data.ip, port: data.port } },
     }).catch(() => null);
     if (exists) throw new ConflictException('Allocation already exists');
-    return prisma.allocation.create({ data: { nodeId: data.nodeId, ip: data.ip, port: data.port } });
+    return prisma.allocation.create({ data: { nodeId: data.nodeId, ip: data.ip, port: data.port, alias: data.alias ?? null } });
   }
 
-  async createRange(data: { nodeId: string; ip: string; startPort: number; endPort: number }) {
+  async createRange(data: { nodeId: string; ip: string; startPort: number; endPort: number; alias?: string | null }) {
     if (data.endPort < data.startPort) throw new BadRequestException('Invalid port range');
     if (data.endPort - data.startPort > 1000) throw new BadRequestException('Range too large');
     const node = await prisma.node.findUnique({ where: { id: data.nodeId } });
     if (!node) throw new NotFoundException('Node not found');
-    const rows: any[] = [];
-    for (let p = data.startPort; p <= data.endPort; p++) {
-      try {
-        const r = await prisma.allocation.create({ data: { nodeId: data.nodeId, ip: data.ip, port: p } });
-        rows.push(r);
-      } catch {
-        // skip duplicates
-      }
+    const ports: number[] = [];
+    for (let p = data.startPort; p <= data.endPort; p++) ports.push(p);
+    const existing = await prisma.allocation.findMany({
+      where: { nodeId: data.nodeId, ip: data.ip, port: { in: ports } },
+      select: { port: true },
+    });
+    if (existing.length > 0) {
+      throw new ConflictException(`Allocation already exists for port(s): ${existing.map((e) => e.port).join(', ')}`);
     }
-    return rows;
+    return prisma.$transaction(
+      ports.map((port) => prisma.allocation.create({ data: { nodeId: data.nodeId, ip: data.ip, port, alias: data.alias ?? null } })),
+    );
   }
 
   async assign(id: string, serverId: string) {
@@ -106,8 +108,12 @@ export class AllocationsService {
   }
 
   async remove(id: string) {
-    const alloc = await this.get(id);
-    if (alloc.assigned) throw new ConflictException('Cannot delete assigned allocation');
+    const alloc = await prisma.allocation.findUnique({ where: { id }, include: { server: { select: { id: true, name: true } } } });
+    if (!alloc) throw new NotFoundException('Allocation not found');
+    if (alloc.assigned || alloc.serverId) {
+      const serverName = alloc.server?.name ?? alloc.serverId;
+      throw new ConflictException(`Cannot delete an allocation assigned to server "${serverName}". Remove or move that server first.`);
+    }
     return prisma.allocation.delete({ where: { id } });
   }
 }

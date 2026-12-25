@@ -30,9 +30,10 @@ export function resolveBreadcrumbs(
     if (segments[1] === 'nodes' && segments[2]) {
       const node = data.nodes.find((item) => item.id === segments[2])
       const isInstall = segments[3] === 'install'
+      const isAllocations = segments[3] === 'allocations'
       return {
-        title: isInstall ? `Install ${node?.name ?? 'node'}` : node?.name ?? 'Node details',
-        crumbs: [{ label: 'Nodes', to: '/admin/nodes' }, { label: node?.name ?? 'Node details', to: isInstall ? `/admin/nodes/${segments[2]}` : undefined }, ...(isInstall ? [{ label: 'Install' }] : [])],
+        title: isInstall ? `Install ${node?.name ?? 'node'}` : isAllocations ? `Allocations · ${node?.name ?? 'node'}` : node?.name ?? 'Node details',
+        crumbs: [{ label: 'Nodes', to: '/admin/nodes' }, { label: node?.name ?? 'Node details', to: isInstall || isAllocations ? `/admin/nodes/${segments[2]}` : undefined }, ...(isInstall ? [{ label: 'Install' }] : []), ...(isAllocations ? [{ label: 'Allocations' }] : [])],
       }
     }
     if (segments[1] === 'servers') {

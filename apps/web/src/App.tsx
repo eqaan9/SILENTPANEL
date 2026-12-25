@@ -17,6 +17,7 @@ import { AdminSettingsPage } from '@/features/admin/AdminSettingsPage'
 import { NodesPage } from '@/features/nodes/NodesPage'
 import { NodeDetailPage } from '@/features/nodes/NodeDetailPage'
 import { NodeInstallPage } from '@/features/nodes/NodeInstallPage'
+import { NodeAllocationsPage } from '@/features/nodes/NodeAllocationsPage'
 import { UsersPage } from '@/features/users/UsersPage'
 import { DataProvider, useData } from '@/store/DataProvider'
 import { ToastProvider } from '@/store/ToastProvider'
@@ -148,6 +149,7 @@ function AppFrame() {
           <Route path="/admin/nodes" element={<NodesPage />} />
           <Route path="/admin/nodes/:nodeId" element={<NodeDetailPage />} />
           <Route path="/admin/nodes/:nodeId/install" element={<NodeInstallPage />} />
+          <Route path="/admin/nodes/:nodeId/allocations" element={<NodeAllocationsPage />} />
           <Route path="/admin/users" element={<UsersPage />} />
           <Route path="/admin/settings" element={<AdminSettingsPage />} />
         </Route>

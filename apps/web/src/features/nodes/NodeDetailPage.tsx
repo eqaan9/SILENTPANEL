@@ -40,6 +40,7 @@ import { Tabs } from '@/components/ui/tabs'
 import { ServerPowerControls } from '@/features/servers/PowerControls'
 import { nodeAllocations, nodeLastSeenLabel, nodeTelemetryConfig, sleep } from '@/features/servers/server-utils'
 import { NodeEnrollmentPanel } from '@/features/nodes/NodeEnrollmentPanel'
+import { NodeAllocationsPanel } from '@/features/nodes/NodeAllocationsPanel'
 import { useTelemetry } from '@/hooks/useTelemetry'
 import { useData } from '@/store/DataProvider'
 import { useToast } from '@/store/ToastProvider'
@@ -57,7 +58,7 @@ import {
 } from '@/lib/utils'
 import type { Node, Server, TelemetryRange } from '@/types'
 
-const TAB_IDS = ['overview', 'servers', 'monitoring', 'settings'] as const
+const TAB_IDS = ['overview', 'servers', 'allocations', 'monitoring', 'settings'] as const
 type TabId = (typeof TAB_IDS)[number]
 
 /* ------------------------------------------------------------------ overview */
@@ -1464,6 +1465,7 @@ export function NodeDetailPage() {
         tabs={[
           { id: 'overview', label: 'Overview', icon: <LayoutDashboard /> },
           { id: 'servers', label: 'Servers', icon: <ServerIcon />, count: attachedServers.length },
+          { id: 'allocations', label: 'Allocations', icon: <Network /> },
           { id: 'monitoring', label: 'Monitoring', icon: <Activity /> },
           { id: 'settings', label: 'Settings', icon: <Settings /> },
         ]}
@@ -1473,6 +1475,7 @@ export function NodeDetailPage() {
         <NodeOverviewSection node={node} onOpenMonitoring={() => setTab('monitoring')} onOpenSettings={() => setTab('settings')} />
       ) : null}
       {activeTab === 'servers' ? <NodeServersSection node={node} /> : null}
+      {activeTab === 'allocations' ? <NodeAllocationsPanel nodeId={node.id} /> : null}
       {activeTab === 'monitoring' ? (
         <NodeMonitoringSection node={node} onOpenOverview={() => setTab('overview')} />
       ) : null}

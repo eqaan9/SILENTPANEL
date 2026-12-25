@@ -224,6 +224,7 @@ export interface CreateServerInput {
   diskGb: number
   joinAddress?: string
   cover?: string | null
+  allocationId?: string
 }
 
 export interface UpdateServerInput {

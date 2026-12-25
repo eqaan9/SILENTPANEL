@@ -11,6 +11,10 @@ export class CreateAllocationDto {
   @Min(1)
   @Max(65535)
   port!: number;
+
+  @IsOptional()
+  @IsString()
+  alias?: string | null;
 }
 
 export class CreateAllocationRangeDto {
@@ -29,6 +33,10 @@ export class CreateAllocationRangeDto {
   @Min(1)
   @Max(65535)
   endPort!: number;
+
+  @IsOptional()
+  @IsString()
+  alias?: string | null;
 }
 
 export class AssignAllocationDto {

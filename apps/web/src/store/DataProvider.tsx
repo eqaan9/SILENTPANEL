@@ -174,7 +174,9 @@ function mapServerBase(raw: any): Server {
   const alloc = raw.allocations?.find((a: any) => a.id === raw.primaryAllocationId) || raw.allocations?.[0];
   const nodeHost = raw.node?.publicAddress || raw.node?.name || 'node';
   const port = alloc?.port || 25565;
-  const joinAddress = settings.joinAddress || `${alloc?.alias || alloc?.ip || nodeHost}:${port}`;
+  const allocAddress = alloc?.alias || alloc?.ip;
+  const usableAllocAddress = allocAddress && !['0.0.0.0', '127.0.0.1', 'localhost'].includes(String(allocAddress).toLowerCase()) ? allocAddress : null;
+  const joinAddress = settings.joinAddress || `${usableAllocAddress || nodeHost}:${port}`;
   const backendState = String(raw.state || 'offline');
   const status: Server['status'] =
     backendState === 'running'
@@ -554,6 +556,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             cpuLimit: input.cpuCores,
             diskMb: input.diskGb * 1024,
             joinAddress: input.joinAddress || undefined,
+            allocationId: input.allocationId || undefined,
           },
         });
         await refresh();
