@@ -93,6 +93,7 @@ model Node {
   publicAddress  String?
   privateAddress String?
   hostname      String?
+  agentAddressSuspect Boolean @default(false)
   agentVersion  String?
   status        NodeStatus @default(offline)
   maintenance   Boolean  @default(false)

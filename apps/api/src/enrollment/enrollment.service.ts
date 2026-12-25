@@ -44,7 +44,7 @@ export class EnrollmentService {
       node = await prisma.node.update({
         where: { id: existing.id },
         data: {
-          publicAddress: usableAddress || existing.publicAddress,
+          privateAddress: usableAddress || existing.privateAddress,
           location: info.location || existing.location,
           agentVersion: info.agentVersion,
           status: 'online',
@@ -58,7 +58,7 @@ export class EnrollmentService {
       node = await prisma.node.create({
         data: {
           name: (info.name || 'Node').slice(0, 80),
-          publicAddress: info.publicAddress,
+          privateAddress: info.publicAddress,
           location: info.location,
           agentVersion: info.agentVersion,
           status: 'online',

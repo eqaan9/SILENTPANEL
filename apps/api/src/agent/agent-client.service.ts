@@ -20,8 +20,8 @@ export class AgentClientService {
     if (!node) throw new Error('Node not found');
     const secret = node.agentSecret;
     if (!secret) throw new Error('Node not enrolled');
-    const base = node.privateAddress || node.publicAddress;
-    if (!base) throw new Error('Node has no reachable address');
+    const base = node.privateAddress;
+    if (!base) throw new Error('Node has no agent communication address');
     const url = `http://${base}:8443${path}`;
     const timestamp = Date.now().toString();
     const nonce = crypto.randomBytes(16).toString('hex');
