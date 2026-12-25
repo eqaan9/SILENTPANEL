@@ -3,12 +3,14 @@ import { SettingsService } from '../settings/settings.service';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { encryptSecret } from '../integrations/integrations.service';
 import { prisma } from '../prisma';
+import { ServersService } from '../servers/servers.service';
+import { MarketplaceService } from '../marketplace/marketplace.service';
 
 type AiConfig = { provider: string; model: string; baseUrl: string };
 
 @Injectable()
 export class AiService {
-  constructor(private readonly settings: SettingsService, private readonly integrations: IntegrationsService) {}
+  constructor(private readonly settings: SettingsService, private readonly integrations: IntegrationsService, private readonly servers: ServersService, private readonly marketplace: MarketplaceService) {}
 
   private async config(): Promise<AiConfig> {
     const stored = await this.settings.get<any>('ai', {});
@@ -139,18 +141,125 @@ export class AiService {
     return { cfg, key };
   }
 
+  async isAdminUser(userId: string): Promise<boolean> {
+    if (!userId) return false;
+    const u = await prisma.user.findUnique({ where: { id: userId }, select: { role: { select: { name: true } } } });
+    const name = u?.role?.name;
+    return name === 'owner' || name === 'administrator';
+  }
+
+  async safetyMode(userId: string): Promise<string> {
+    const cfg = await this.getUserConfig(userId);
+    return cfg.safetyMode || 'read-only';
+  }
+
+  private tools() {
+    return [
+      { type: 'function', function: { name: 'list_installed_plugins', description: 'List installed plugins and mods for the server', parameters: { type: 'object', properties: {}, required: [] } } },
+      { type: 'function', function: { name: 'install_plugin', description: 'Install a plugin or mod from the marketplace (modrinth)', parameters: { type: 'object', properties: { projectId: { type: 'string' }, versionId: { type: 'string' }, type: { type: 'string', enum: ['plugin', 'mod'] } }, required: ['projectId'] } } },
+      { type: 'function', function: { name: 'uninstall_plugin', description: 'Uninstall an installed plugin or mod by record id', parameters: { type: 'object', properties: { recordId: { type: 'string' }, type: { type: 'string', enum: ['plugin', 'mod'] } }, required: ['recordId'] } } },
+      { type: 'function', function: { name: 'player_action', description: 'Perform a player action: op, deop, kick, ban, pardon', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['op', 'deop', 'kick', 'ban', 'pardon'] }, player: { type: 'string' } }, required: ['action', 'player'] } } },
+      { type: 'function', function: { name: 'send_command', description: 'Send a console command to the server', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } } },
+    ];
+  }
+
+  private async executeTool(name: string, args: any, serverId: string, userId: string): Promise<string> {
+    const u = await prisma.user.findUnique({ where: { id: userId }, select: { role: { select: { name: true } } } });
+    const role = u?.role?.name ?? 'customer';
+    const isAdmin = role === 'owner' || role === 'administrator';
+    try {
+      switch (name) {
+        case 'list_installed_plugins': {
+          const plugins = await this.marketplace.installedPlugins(serverId, userId, isAdmin);
+          const mods = await this.marketplace.installedMods(serverId, userId, isAdmin);
+          return JSON.stringify({ plugins, mods });
+        }
+        case 'install_plugin': {
+          const body: any = { provider: 'modrinth', projectId: args.projectId, versionId: args.versionId, type: args.type || 'plugin' };
+          const res = await this.marketplace.install(serverId, userId, isAdmin, body);
+          return JSON.stringify(res);
+        }
+        case 'uninstall_plugin': {
+          const type = args.type === 'mod' ? 'mod' : 'plugin';
+          const res = await this.marketplace.uninstall(serverId, type, args.recordId, userId, isAdmin);
+          return JSON.stringify(res);
+        }
+        case 'player_action': {
+          const res = await this.servers.playerAction(serverId, args.action, args.player, userId, isAdmin, role);
+          return JSON.stringify(res);
+        }
+        case 'send_command': {
+          const res = await this.servers.sendCommand(serverId, args.command, userId, isAdmin, role);
+          return JSON.stringify(res);
+        }
+        default:
+          return JSON.stringify({ error: `Unknown tool ${name}` });
+      }
+    } catch (e: any) {
+      return JSON.stringify({ error: e?.message ?? String(e) });
+    }
+  }
+
+  private openAiBase(cfg: any) {
+    return (cfg.provider === 'openai' || cfg.provider === 'openai-compatible' ? (cfg.baseUrl || this.defaultBaseUrl('openai')) : this.defaultBaseUrl(cfg.provider)).replace(/\/$/, '');
+  }
+
+  private async runToolLoopOpenAI(cfg: any, key: string, system: string, message: string, serverId: string | undefined, userId: string | undefined, canWrite: boolean): Promise<{ reply: string; provider: string; model: string }> {
+    const base = this.openAiBase(cfg);
+    const messages: any[] = [
+      { role: 'system', content: system },
+      { role: 'user', content: message.trim() },
+    ];
+    const tools = this.tools();
+    let finalText = '';
+    for (let i = 0; i < 6; i++) {
+      const res = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: cfg.model, messages, tools, tool_choice: 'auto' }),
+      });
+      if (!res.ok) throw new BadRequestException(`AI request failed (${res.status})`);
+      const data: any = await res.json();
+      const choice = data?.choices?.[0];
+      const msg = choice?.message;
+      if (msg?.tool_calls?.length) {
+        messages.push(msg);
+        for (const tc of msg.tool_calls) {
+          let args: any = {};
+          try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
+          const result = (canWrite && serverId && userId)
+            ? await this.executeTool(tc.function.name, args, serverId, userId)
+            : JSON.stringify({ error: 'Tool execution disabled (safety mode read-only or no server).' });
+          messages.push({ role: 'tool', tool_call_id: tc.id, content: result });
+        }
+        continue;
+      }
+      finalText = msg?.content ?? '';
+      break;
+    }
+    if (!finalText) finalText = 'Done.';
+    return { reply: finalText, provider: cfg.provider, model: cfg.model };
+  }
+
   async chat(message: string, serverId?: string, userId?: string, override?: { provider?: string; model?: string; baseUrl?: string; apiKey?: string }): Promise<{ reply: string; provider: string; model: string }> {
     if (!message?.trim()) throw new BadRequestException('Message required');
     if (message.length > 4000) throw new BadRequestException('Message is too long');
-        const { cfg, key } = await this.resolveConfig(userId, override);
+    const { cfg, key } = await this.resolveConfig(userId, override);
     const context = await this.contextFor(serverId, userId);
+    const admin = userId ? await this.isAdminUser(userId) : false;
+    const safety = userId ? await this.safetyMode(userId) : 'read-only';
+    const canWrite = Boolean(admin && safety === 'tools' && serverId);
     const system = [
       'You are the SILENTPANEL assistant for a Minecraft hosting panel.',
-      'Give short, accurate, practical answers. Never claim an action was executed.',
+      'Give short, accurate, practical answers. Never claim an action was executed unless a tool result confirms it.',
       'When suggesting in-game commands, show the exact command the user can paste into the console.',
+      canWrite ? 'You may use the provided tools to manage the server when the user asks.' : 'Tool execution is disabled; only advise.',
       context ? `Current server context:\n${context}` : '',
     ].filter(Boolean).join('\n');
-    return this.callProvider(cfg, key!, system, message.trim());
+    if (cfg.provider === 'gemini' || !canWrite) {
+      return this.callProvider(cfg, key!, system, message.trim());
+    }
+    return this.runToolLoopOpenAI(cfg, key!, system, message, serverId, userId, canWrite);
   }
 
   private async callProvider(cfg: AiConfig, key: string, system: string, message: string) {

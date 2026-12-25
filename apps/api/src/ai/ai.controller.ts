@@ -45,6 +45,23 @@ export class AiController {
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     const send = (data: any) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+    const admin = await this.svc.isAdminUser(req.user.sub);
+    const safety = await this.svc.safetyMode(req.user.sub);
+    const canWrite = admin && safety === 'tools' && Boolean(body.serverId);
+    if (canWrite) {
+      try {
+        const result = await this.svc.chat(body.message, body.serverId, req.user.sub, {
+          provider: body.provider, model: body.model, baseUrl: body.baseUrl, apiKey: body.apiKey,
+        });
+        send({ text: result.reply });
+        send({ done: true });
+      } catch (e: any) {
+        send({ error: e?.message ?? 'Chat failed' });
+      } finally {
+        res.end();
+      }
+      return;
+    }
     try {
       const { cfg, key } = await this.svc.resolveConfig(req.user.sub, {
         provider: body.provider, model: body.model, baseUrl: body.baseUrl, apiKey: body.apiKey,

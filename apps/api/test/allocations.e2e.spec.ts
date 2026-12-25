@@ -39,11 +39,37 @@ describe('allocations flow', () => {
     const adminTokenValue = await verifyAdmin(adminToken, adminEmail, adminPassword);
     adminHeader = `Bearer ${adminToken}`;
 
-    const nodesRes = await fetch(`${BASE}/nodes`, { headers: { Authorization: adminHeader } });
-    const nodes: any[] = await nodesRes.json();
-    const node = nodes.find((n) => n.status === 'online' && n.hasSecret);
-    if (!node) throw new Error('No online enrolled node available for allocation tests');
-    nodeId = node.id;
+    // Self-seed an online enrolled node so the suite does not depend on pre-existing data.
+    const createNodeRes = await fetch(`${BASE}/nodes`, {
+      method: 'POST',
+      headers: { Authorization: adminHeader, 'x-admin-token': adminTokenValue, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: `alloc-node-${Date.now()}`, connectionMode: 'outbound', cpuCores: 2, memoryMb: 2048, diskMb: 10000, servicePort: 8443 }),
+    });
+    const createdNode: any = await createNodeRes.json();
+    if (!createNodeRes.ok) throw new Error(`node create failed: ${createNodeRes.status} ${JSON.stringify(createdNode)}`);
+    nodeId = createdNode.id;
+
+    const tokRes = await fetch(`${BASE}/nodes/${nodeId}/enrollment-token`, {
+      method: 'POST',
+      headers: { Authorization: adminHeader, 'x-admin-token': adminTokenValue },
+    });
+    const tok: any = await tokRes.json();
+    if (!tokRes.ok) throw new Error(`enrollment token failed: ${tokRes.status} ${JSON.stringify(tok)}`);
+
+    const enrollRes = await fetch(`${BASE}/enrollment/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tok.token, name: createdNode.name, publicAddress: '203.0.113.9' }),
+    });
+    const enrolled: any = await enrollRes.json();
+    if (!enrollRes.ok) throw new Error(`enrollment failed: ${enrollRes.status} ${JSON.stringify(enrolled)}`);
+
+    const hbRes = await fetch(`${BASE}/enrollment/heartbeat/${nodeId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret: enrolled.agentSecret, metrics: { cpuPercent: 5, ramUsedMb: 256, ramTotalMb: 2048, diskUsedGb: 1, diskTotalGb: 10, networkRx: 10, networkTx: 5 } }),
+    });
+    if (!hbRes.ok) throw new Error(`heartbeat failed: ${hbRes.status}`);
 
     const regRes = await fetch(`${BASE}/auth/register`, {
       method: 'POST',
@@ -65,9 +91,15 @@ describe('allocations flow', () => {
   });
 
   afterAll(async () => {
+    const adminTokenValue = await verifyAdmin(adminToken, adminEmail, adminPassword).catch(() => '');
     if (allocationId) {
-      const adminTokenValue = await verifyAdmin(adminToken, adminEmail, adminPassword).catch(() => '');
       await fetch(`${BASE}/allocations/${allocationId}`, {
+        method: 'DELETE',
+        headers: { Authorization: adminHeader, 'x-admin-token': adminTokenValue },
+      }).catch(() => undefined);
+    }
+    if (nodeId) {
+      await fetch(`${BASE}/nodes/${nodeId}`, {
         method: 'DELETE',
         headers: { Authorization: adminHeader, 'x-admin-token': adminTokenValue },
       }).catch(() => undefined);
