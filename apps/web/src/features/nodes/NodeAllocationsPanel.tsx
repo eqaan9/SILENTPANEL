@@ -42,7 +42,7 @@ interface AddFormState {
   alias: string
 }
 
-const emptyAddForm = (ip: string): AddFormState => ({
+  const emptyAddForm = (ip: string): AddFormState => ({
   ip,
   mode: 'single',
   port: '',
@@ -50,6 +50,9 @@ const emptyAddForm = (ip: string): AddFormState => ({
   endPort: '',
   alias: '',
 })
+
+// 0.0.0.0 is a wildcard bind address, not a public join address.
+const ADDRESS_HINT = 'Enter the address this allocation binds to. Use 0.0.0.0 only when you want a wildcard bind; for a public join address use the node public IP or hostname.'
 
 function supportedAddresses(node: any): string[] {
   const out: string[] = []
@@ -105,8 +108,8 @@ export function NodeAllocationsPanel({ nodeId, returnTo, onPickAllocation }: { n
 
   useEffect(() => {
     if (!addOpen) return
-    setAddForm(emptyAddForm(addresses[0] ?? '0.0.0.0'))
-  }, [addOpen, addresses])
+    setAddForm(emptyAddForm(''))
+  }, [addOpen])
 
   useEffect(() => {
     if (!assignTarget) return
@@ -412,15 +415,14 @@ export function NodeAllocationsPanel({ nodeId, returnTo, onPickAllocation }: { n
               <option value={nodeId}>{node.name}</option>
             </Select>
           </Field>
-          <Field label="Address" hint="Choose an address supported by this node. Do not use the panel domain.">
-            <Select value={addForm.ip} onChange={(e) => setAddForm((f) => ({ ...f, ip: e.target.value }))}>
-              {addresses.map((addr) => (
-                <option key={addr} value={addr}>
-                  {addr}
-                </option>
-              ))}
-            </Select>
+          <Field label="Address" hint={ADDRESS_HINT}>
+            <Input value={addForm.ip} onChange={(e) => setAddForm((f) => ({ ...f, ip: e.target.value }))} placeholder="203.0.113.10 or 0.0.0.0" spellCheck={false} autoCapitalize="none" />
           </Field>
+          {addresses.length > 0 ? (
+            <p className="text-[11px] text-muted-foreground">
+              Suggested: {addresses.join(', ')}
+            </p>
+          ) : null}
           <div className="flex gap-2">
             <Button variant={addForm.mode === 'single' ? 'primary' : 'secondary'} size="sm" onClick={() => setAddForm((f) => ({ ...f, mode: 'single' }))}>
               Single port

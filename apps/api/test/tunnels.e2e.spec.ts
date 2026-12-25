@@ -4,6 +4,16 @@ import * as path from 'path';
 
 const BASE = process.env.API_URL ?? 'http://localhost:3001/api/v1';
 
+async function verifyAdmin(token: string, email: string, password: string): Promise<string> {
+  const res = await fetch(`${BASE}/auth/verify-admin`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const data: any = await res.json();
+  return data.adminToken;
+}
+
 function loadDatabaseUrl() {
   if (process.env.DATABASE_URL) return;
   const file = path.join(__dirname, '..', '.env');
@@ -28,6 +38,7 @@ describe('Tunnels and Playit e2e', () => {
   let aliceToken: string;
   let bobToken: string;
   let adminToken: string;
+  let adminTokenValue: string;
   let serverId: string;
   let nodeId: string;
   let localPort: number;
@@ -38,7 +49,10 @@ describe('Tunnels and Playit e2e', () => {
     prisma = new PrismaClient();
     aliceToken = await login('alice@example.com', 'password123');
     bobToken = await login('bob@example.com', 'password123');
-    adminToken = await login(process.env.ADMIN_EMAIL ?? 'admin@example.com', process.env.ADMIN_PASSWORD ?? 'adminpass123');
+    const adminEmail = process.env.ADMIN_EMAIL ?? 'admin@example.com';
+    const adminPassword = process.env.ADMIN_PASSWORD ?? 'adminpass123';
+    adminToken = await login(adminEmail, adminPassword);
+    adminTokenValue = await verifyAdmin(adminToken, adminEmail, adminPassword);
     const res = await fetch(`${BASE}/servers`, { headers: { Authorization: `Bearer ${aliceToken}` } });
     const servers: any[] = await res.json();
     let data: any = null;
@@ -216,7 +230,7 @@ describe('Tunnels and Playit e2e', () => {
 
     try {
       const res = await fetch(`${BASE}/admin/tunnels`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
+        headers: { Authorization: `Bearer ${adminToken}`, 'x-admin-token': adminTokenValue },
       });
       expect(res.status).toBe(200);
       const data: any = await res.json();
@@ -248,20 +262,20 @@ describe('Tunnels and Playit e2e', () => {
 
     const unknownNode = await fetch(`${BASE}/admin/nodes/does-not-exist/playit/check`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
+      headers: { Authorization: `Bearer ${adminToken}`, 'x-admin-token': adminTokenValue },
     });
     expect(unknownNode.status).toBe(404);
 
     const badSecret = await fetch(`${BASE}/admin/nodes/${nodeId}/playit/install`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${adminToken}`, 'x-admin-token': adminTokenValue, 'Content-Type': 'application/json' },
       body: JSON.stringify({ secretKey: 'has space' }),
     });
     expect(badSecret.status).toBe(400);
 
     const check = await fetch(`${BASE}/admin/nodes/${nodeId}/playit/check`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
+      headers: { Authorization: `Bearer ${adminToken}`, 'x-admin-token': adminTokenValue },
     });
     expect(check.status).toBe(201);
     const data: any = await check.json();

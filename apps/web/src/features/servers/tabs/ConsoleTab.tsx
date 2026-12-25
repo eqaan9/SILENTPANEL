@@ -68,6 +68,7 @@ export function ConsoleTab({ server }: { server: Server }) {
   const [updatedAt, setUpdatedAt] = useState<number>(0)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const pausedRef = useRef(paused)
   pausedRef.current = paused
@@ -116,7 +117,8 @@ export function ConsoleTab({ server }: { server: Server }) {
 
   useEffect(() => {
     if (!autoScroll || paused) return
-    bottomRef.current?.scrollIntoView({ block: 'end' })
+    const el = scrollContainerRef.current
+    if (el) el.scrollTop = el.scrollHeight
   }, [lines, autoScroll, paused])
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -214,7 +216,7 @@ export function ConsoleTab({ server }: { server: Server }) {
             </p>
           </div>
         ) : (
-          <div className="max-h-[460px] min-h-[260px] overflow-y-auto bg-[#05090c] px-3.5 py-3 font-mono text-[11.5px] leading-relaxed">
+          <div ref={scrollContainerRef} className="max-h-[460px] min-h-[260px] overflow-y-auto bg-[#05090c] px-3.5 py-3 font-mono text-[11.5px] leading-relaxed">
             {error ? (
               <div className="mb-2 rounded border border-danger/40 bg-danger/10 px-2.5 py-2 text-danger">{error}</div>
             ) : null}

@@ -37,8 +37,9 @@ func enroll() error {
 	if body["name"] == "" {
 		body["name"] = info.Hostname
 	}
-	if body["publicAddress"] == "" {
-		body["publicAddress"] = "127.0.0.1"
+	// Do not invent a loopback public address; let the panel keep its configured value.
+	if v, _ := body["publicAddress"].(string); v == "" || v == "127.0.0.1" || v == "localhost" {
+		delete(body, "publicAddress")
 	}
 	b, _ := json.Marshal(body)
 	resp, err := http.Post(panelURL+"/enrollment/complete", "application/json", bytes.NewReader(b))

@@ -1,24 +1,24 @@
-import { useEffect, type ReactNode } from 'react'
+import { Suspense, lazy, useEffect, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { MotionConfig } from 'framer-motion'
 import { AppShell } from '@/components/layout/AppShell'
 import { Particles } from '@/components/layout/Particles'
 import { resolveBreadcrumbs } from '@/app/breadcrumbs'
-import { AuthPage } from '@/features/auth/AuthPage'
-import { AdminVerifyPage } from '@/features/auth/AdminVerifyPage'
-import { DashboardPage } from '@/features/user-dashboard/DashboardPage'
-import { ServersPage } from '@/features/servers/ServersPage'
-import { ServerPage } from '@/features/servers/ServerPage'
-import { AccountSettingsPage } from '@/features/settings/AccountSettingsPage'
-import { AdminOverviewPage } from '@/features/admin/AdminOverviewPage'
-import { AdminServersPage } from '@/features/admin/AdminServersPage'
-import { AdminServerDetailPage } from '@/features/admin/AdminServerDetailPage'
-import { AdminSettingsPage } from '@/features/admin/AdminSettingsPage'
-import { NodesPage } from '@/features/nodes/NodesPage'
-import { NodeDetailPage } from '@/features/nodes/NodeDetailPage'
-import { NodeInstallPage } from '@/features/nodes/NodeInstallPage'
-import { NodeAllocationsPage } from '@/features/nodes/NodeAllocationsPage'
-import { UsersPage } from '@/features/users/UsersPage'
+const AuthPage = lazy(() => import('@/features/auth/AuthPage').then((m) => ({ default: m.AuthPage })))
+const AdminVerifyPage = lazy(() => import('@/features/auth/AdminVerifyPage').then((m) => ({ default: m.AdminVerifyPage })))
+const DashboardPage = lazy(() => import('@/features/user-dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })))
+const ServersPage = lazy(() => import('@/features/servers/ServersPage').then((m) => ({ default: m.ServersPage })))
+const ServerPage = lazy(() => import('@/features/servers/ServerPage').then((m) => ({ default: m.ServerPage })))
+const AccountSettingsPage = lazy(() => import('@/features/settings/AccountSettingsPage').then((m) => ({ default: m.AccountSettingsPage })))
+const AdminOverviewPage = lazy(() => import('@/features/admin/AdminOverviewPage').then((m) => ({ default: m.AdminOverviewPage })))
+const AdminServersPage = lazy(() => import('@/features/admin/AdminServersPage').then((m) => ({ default: m.AdminServersPage })))
+const AdminServerDetailPage = lazy(() => import('@/features/admin/AdminServerDetailPage').then((m) => ({ default: m.AdminServerDetailPage })))
+const AdminSettingsPage = lazy(() => import('@/features/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })))
+const NodesPage = lazy(() => import('@/features/nodes/NodesPage').then((m) => ({ default: m.NodesPage })))
+const NodeDetailPage = lazy(() => import('@/features/nodes/NodeDetailPage').then((m) => ({ default: m.NodeDetailPage })))
+const NodeInstallPage = lazy(() => import('@/features/nodes/NodeInstallPage').then((m) => ({ default: m.NodeInstallPage })))
+const NodeAllocationsPage = lazy(() => import('@/features/nodes/NodeAllocationsPage').then((m) => ({ default: m.NodeAllocationsPage })))
+const UsersPage = lazy(() => import('@/features/users/UsersPage').then((m) => ({ default: m.UsersPage })))
 import { DataProvider, useData } from '@/store/DataProvider'
 import { ToastProvider } from '@/store/ToastProvider'
 import { ThemeProvider, useTheme } from '@/store/ThemeProvider'
@@ -117,8 +117,12 @@ function DocumentTitle() {
       page = resolveBreadcrumbs(location.pathname, location.search, data, workspace).title
     }
     document.title = `${data.settings.panelName.toUpperCase()} — ${page}`
+    // Scroll to top only on actual route changes, never on background data updates.
+  }, [location.pathname])
+
+  useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' })
-  }, [location.pathname, location.search, data])
+  }, [location.pathname])
 
   return null
 }
@@ -130,6 +134,7 @@ function AppFrame() {
       <div className="app-atmosphere" aria-hidden="true" />
       <Particles />
       <DocumentTitle />
+      <Suspense fallback={<Booting />}>
       <Routes>
         <Route path="/" element={<RootRedirect />} />
         <Route path="/auth" element={<AuthRoute />} />
@@ -156,6 +161,7 @@ function AppFrame() {
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </MotionConfig>
   )
 }
