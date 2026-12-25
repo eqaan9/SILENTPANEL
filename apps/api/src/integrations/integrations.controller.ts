@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Body, Param, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, Req, UseGuards, BadRequestException } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { IntegrationsService } from './integrations.service';
 import { CloudflareService } from './cloudflare.service';
@@ -46,5 +46,11 @@ export class IntegrationsController {
   @Delete('cloudflare/zones/:zoneId/dns/:recordId')
   deleteDns(@Req() req: any, @Param('zoneId') zoneId: string, @Param('recordId') recordId: string) {
     return this.cf.deleteDns(req.user.sub, zoneId, recordId);
+  }
+
+  @Post('cloudflare/dns/sync')
+  syncDns(@Req() req: any, @Body() body: { hostname: string; type?: string; content: string; proxied?: boolean }) {
+    if (!body?.hostname || !body?.content) throw new BadRequestException('hostname and content are required');
+    return this.cf.ensureDnsRecord(req.user.sub, body.hostname, body.type || 'A', body.content, Boolean(body.proxied));
   }
 }

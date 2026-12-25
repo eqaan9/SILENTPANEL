@@ -53,4 +53,25 @@ export class CloudflareService {
     await this.cf(userId, `/zones/${zoneId}/dns_records/${recordId}`, { method: 'DELETE' });
     return { deleted: true };
   }
+
+  async zoneForHost(userId: string, hostname: string): Promise<{ id: string; name: string } | null> {
+    const zones = await this.zones(userId);
+    const host = hostname.toLowerCase().replace(/\.$/, '');
+    // Prefer the most specific (longest) matching zone name.
+    const matches = zones
+      .filter((z: any) => host === z.name || host.endsWith('.' + z.name))
+      .sort((a: any, b: any) => b.name.length - a.name.length);
+    return matches[0] ? { id: matches[0].id, name: matches[0].name } : null;
+  }
+
+  async ensureDnsRecord(userId: string, hostname: string, type: string, content: string, proxied = false) {
+    const zone = await this.zoneForHost(userId, hostname);
+    if (!zone) throw new BadRequestException('No Cloudflare zone matches this hostname. Connect the correct Cloudflare account and add the zone first.');
+    const existing = (await this.listDns(userId, zone.id)).find((r: any) => r.type === type && r.name === hostname);
+    if (existing) {
+      return { zone, record: existing, created: false };
+    }
+    const record = await this.createDns(userId, zone.id, { type, name: hostname, content, ttl: 1, proxied });
+    return { zone, record, created: true };
+  }
 }
