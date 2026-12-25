@@ -151,7 +151,7 @@ interface DataContextValue {
     createNode: (input: CreateNodeInput) => Promise<Node>;
     updateNode: (id: string, patch: Partial<CreateNodeInput>) => Promise<Node>;
     deleteNode: (id: string) => Promise<void>;
-    createEnrollmentToken: (nodeId: string) => Promise<{ token: string; command: string; expiresAt: string; alreadyEnrolled?: boolean }>;
+    createEnrollmentToken: (nodeId: string) => Promise<{ token: string; command: string; expiresAt: string; alreadyEnrolled?: boolean; panelUrl?: string; nodeId?: string }>;
     reconnectNode: (id: string) => Promise<void>;
     createLocation: (input: { name: string; code: string; country: string }) => Promise<void>;
     updateLocation: (id: string, patch: { name?: string; code?: string; country?: string }) => Promise<void>;

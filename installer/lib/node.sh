@@ -181,7 +181,7 @@ run_node() {
   ensure_go_for_agent
 
   log "Building silentagent"
-  if ! (cd "$APP_DIR/agent" && PATH="/usr/local/go/bin:${PATH}" GOTOOLCHAIN=auto go build -o /usr/local/bin/silentagent ./cmd/silentagent); then
+  if ! (cd "$APP_DIR/agent" && PATH="/usr/local/go/bin:${PATH}" GOTOOLCHAIN=auto go build -buildvcs=false -o /usr/local/bin/silentagent ./cmd/silentagent); then
     die "Agent build failed. Check the Go output above."
   fi
   chmod +x /usr/local/bin/silentagent

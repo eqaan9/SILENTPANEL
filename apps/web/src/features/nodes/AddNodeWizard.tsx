@@ -234,11 +234,9 @@ export function AddNodeWizard({ open, onClose }: { open: boolean; onClose: () =>
       })
       if (!mountedRef.current) return
       setCreatedNode(node)
-      setStep(4)
-      stepRef.current = 4
-      setPhase('enroll')
       toast.success('Node record created', `${node.name} is now waiting for its agent to enroll.`)
-      await loadEnrollment(node.id, node.name)
+      onClose()
+      navigate(`/admin/nodes/${node.id}/install`)
     } catch (cause) {
       if (!mountedRef.current) return
       const message = cause instanceof Error ? cause.message : 'The node could not be created.'
@@ -308,7 +306,7 @@ export function AddNodeWizard({ open, onClose }: { open: boolean; onClose: () =>
     if (!createdNode) return
     const id = createdNode.id
     onClose()
-    navigate(`/admin/nodes/${id}`)
+    navigate(`/admin/nodes/${id}/install`)
   }
 
   const installCommand = enrollment?.command ?? ''

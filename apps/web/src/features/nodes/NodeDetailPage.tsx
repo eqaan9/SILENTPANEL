@@ -168,6 +168,11 @@ function NodeOverviewSection({
   if (needsEnrollment) {
     return (
       <div className="space-y-5" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
+        <div className="flex justify-end">
+          <Link to={`/admin/nodes/${node.id}/install`} className={buttonClasses({ variant: 'secondary', size: 'sm' })}>
+            Open install page
+          </Link>
+        </div>
         <NodeEnrollmentPanel node={node} />
         <NodeInfoPanel node={node} onEdit={onOpenSettings} />
       </div>
