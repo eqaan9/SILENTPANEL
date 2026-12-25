@@ -3,6 +3,7 @@ import { prisma } from '../prisma';
 
 const PROBE_INTERVAL_MS = 30000;
 const PROBE_TIMEOUT_MS = 3000;
+const HEARTBEAT_TIMEOUT_MS = 120000;
 
 @Injectable()
 export class NodeReachabilityService implements OnModuleInit, OnModuleDestroy {
@@ -32,6 +33,7 @@ export class NodeReachabilityService implements OnModuleInit, OnModuleDestroy {
     const url = `http://${host}:${port}/health`;
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
+    const heartbeatStale = !node.lastHeartbeat || Date.now() - new Date(node.lastHeartbeat).getTime() > HEARTBEAT_TIMEOUT_MS;
     try {
       const res = await fetch(url, { signal: ctrl.signal });
       clearTimeout(t);
@@ -41,11 +43,17 @@ export class NodeReachabilityService implements OnModuleInit, OnModuleDestroy {
           data: { lastHeartbeat: new Date(), status: 'online' },
         });
       } else {
+        // Agent responded but is unhealthy: mark offline immediately.
         await prisma.node.update({ where: { id: node.id }, data: { status: 'offline' } }).catch(() => {});
       }
     } catch {
       clearTimeout(t);
-      await prisma.node.update({ where: { id: node.id }, data: { status: 'offline' } }).catch(() => {});
+      // Network/timeout failure: only mark offline when the heartbeat is already
+      // stale, so freshly enrolled or heartbeat-fresh nodes are not flipped
+      // offline just because the panel cannot reach the agent port.
+      if (heartbeatStale) {
+        await prisma.node.update({ where: { id: node.id }, data: { status: 'offline' } }).catch(() => {});
+      }
     }
   }
 

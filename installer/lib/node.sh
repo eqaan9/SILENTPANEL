@@ -96,14 +96,14 @@ for release in data:
 
 panel_node_summary() {
   # panel_node_summary <panel_url>
-  curl -fsS "${1}/enrollment/summary" 2>/dev/null || true
+  curl -fsSk "${1}/enrollment/summary" 2>/dev/null || true
 }
 
 panel_login() {
   # panel_login <panel_url> <email> <password> -> prints accessToken on stdout, returns 0 on success
   local panel_url="$1" email="$2" password="$3"
   local resp
-  resp="$(curl -fsS -X POST "${panel_url}/auth/login" -H 'Content-Type: application/json' \
+  resp="$(curl -fsSk -X POST "${panel_url}/auth/login" -H 'Content-Type: application/json' \
     -d "{\"email\":\"${email}\",\"password\":\"${password}\"}" 2>/dev/null)" || return 1
   printf '%s' "$resp" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("accessToken","").strip())' 2>/dev/null
 }
@@ -112,7 +112,7 @@ verify_admin_token() {
   # verify_admin_token <panel_url> <access_token> <email> <password> -> prints adminToken
   local panel_url="$1" access_token="$2" email="$3" password="$4"
   local resp
-  resp="$(curl -fsS -X POST "${panel_url}/auth/verify-admin" \
+  resp="$(curl -fsSk -X POST "${panel_url}/auth/verify-admin" \
     -H "Authorization: Bearer ${access_token}" -H 'Content-Type: application/json' \
     -d "{\"email\":\"${email}\",\"password\":\"${password}\"}" 2>/dev/null)" || return 1
   printf '%s' "$resp" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("adminToken","").strip())' 2>/dev/null
@@ -143,7 +143,7 @@ manage_panel_nodes() {
 
   while true; do
     local nodes_json
-    nodes_json="$(curl -fsS "${panel_url}/nodes" -H "Authorization: Bearer ${access_token}" -H "x-admin-token: ${admin_token}" 2>/dev/null)" || { err "Could not fetch nodes."; return 0; }
+    nodes_json="$(curl -fsSk "${panel_url}/nodes" -H "Authorization: Bearer ${access_token}" -H "x-admin-token: ${admin_token}" 2>/dev/null)" || { err "Could not fetch nodes."; return 0; }
     echo ""
     python3 - "$nodes_json" <<'PY'
 import json, sys
@@ -170,7 +170,7 @@ PY
     [ -n "$node_id" ] || { warn "Invalid selection."; continue; }
     if ! confirm "Delete node '${node_name}'?"; then continue; fi
     local del_resp del_code
-    del_code="$(curl -s -o /tmp/sp_del.out -w '%{http_code}' -X DELETE "${panel_url}/nodes/${node_id}" -H "Authorization: Bearer ${access_token}" -H "x-admin-token: ${admin_token}" 2>/dev/null)"
+    del_code="$(curl -sk -o /tmp/sp_del.out -w '%{http_code}' -X DELETE "${panel_url}/nodes/${node_id}" -H "Authorization: Bearer ${access_token}" -H "x-admin-token: ${admin_token}" 2>/dev/null)"
     if [ "$del_code" = "200" ] || [ "$del_code" = "204" ]; then
       ok "Node '${node_name}' deleted."
     else
@@ -233,7 +233,7 @@ run_node() {
   validate_url "$panel_url" || die "PANEL_URL must start with http:// or https://"
 
   # Preflight: panel API must be reachable.
-  if curl -fsS "${panel_url}/health" >/dev/null 2>&1; then
+  if curl -fsSk "${panel_url}/health" >/dev/null 2>&1; then
     ok "Panel API is reachable"
   else
     warn "Panel API did not respond to health check at ${panel_url}/health"
@@ -376,17 +376,29 @@ EOF
   _node_id="$(python3 -c 'import json; print(json.load(open("/var/lib/silentpanel-agent/agent.json")).get("nodeId",""))' 2>/dev/null || true)"
   if [ -n "$_node_id" ]; then
     info "Verifying node status on panel (node ${_node_id})"
-    local _st="unknown"
-    for i in $(seq 1 20); do
-      _st="$(curl -fsS "${panel_url}/enrollment/nodes/${_node_id}/status" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status","unknown"))' 2>/dev/null || echo unknown)"
-      echo "  attempt ${i}: ${_st}"
+    local _st="unknown" _http_code=""
+    for i in $(seq 1 5); do
+      _http_code="$(curl -sk -o /tmp/sp_status.out -w '%{http_code}' "${panel_url}/enrollment/nodes/${_node_id}/status" 2>/dev/null)"
+      if [ "$_http_code" = "200" ]; then
+        _st="$(python3 -c 'import json,sys; print(json.load(open("/tmp/sp_status.out")).get("status","unknown"))' 2>/dev/null || echo unknown)"
+      elif [ "$_http_code" = "404" ]; then
+        _st="unknown"
+        warn "Panel API does not expose the node status endpoint (older API build). Skipping live check."
+        break
+      else
+        _st="unknown"
+      fi
+      echo "  attempt ${i}: ${_st} (HTTP ${_http_code})"
       if [ "$_st" = "online" ]; then break; fi
       sleep 2
     done
+    rm -f /tmp/sp_status.out
     if [ "$_st" = "online" ]; then
       ok "Node is online in the panel"
+    elif [ "$_http_code" = "404" ]; then
+      ok "Enrollment completed; node should appear online in the panel after the panel API is updated/restarted."
     else
-      warn "Node is not online yet (status: ${_st}). It may take a moment or check panel URL/network."
+      warn "Node is not confirmed online yet (status: ${_st}). Enrollment and local health succeeded; the panel may need a moment, a panel API restart, or check PANEL_URL/network."
     fi
   fi
 
