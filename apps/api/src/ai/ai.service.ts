@@ -64,6 +64,9 @@ export class AiService {
     return 'https://api.openai.com/v1';
   }
 
+  async contextForPublic(serverId?: string, userId?: string) { return this.contextFor(serverId, userId); }
+  defaultBaseUrlPublic(provider: string) { return this.defaultBaseUrl(provider); }
+
   private async contextFor(serverId?: string, userId?: string) {
     if (!serverId) return '';
     const user = userId ? await prisma.user.findUnique({ where: { id: userId }, select: { role: { select: { name: true } } } }) : null;
@@ -122,16 +125,12 @@ export class AiService {
     return { configured: false };
   }
 
-  async chat(message: string, serverId?: string, userId?: string, override?: { provider?: string; model?: string; baseUrl?: string; apiKey?: string }): Promise<{ reply: string; provider: string; model: string }> {
-    if (!message?.trim()) throw new BadRequestException('Message required');
-    if (message.length > 4000) throw new BadRequestException('Message is too long');
+  async resolveConfig(userId: string | undefined, override?: { provider?: string; model?: string; baseUrl?: string; apiKey?: string }) {
     const baseCfg = await this.config();
     let userCfg: any = { configured: false };
     if (userId) {
       const rec = await this.integrations.get(userId, 'ai');
-      if (rec?.encryptedData) {
-        try { userCfg = { configured: true, ...JSON.parse(rec.encryptedData) }; } catch {}
-      }
+      if (rec?.encryptedData) { try { userCfg = { configured: true, ...JSON.parse(rec.encryptedData) }; } catch {} }
     }
     const cfg: AiConfig = {
       provider: (override?.provider || userCfg.provider || baseCfg.provider).toLowerCase(),
@@ -139,9 +138,14 @@ export class AiService {
       baseUrl: override?.baseUrl || userCfg.baseUrl || baseCfg.baseUrl,
     };
     const key = override?.apiKey || userCfg.apiKey || this.apiKey(cfg.provider);
-    if (!key) {
-      throw new ServiceUnavailableException(`AI is not configured. Provide an API key or set ${this.envKeyName(cfg.provider)} on the API server (provider: ${cfg.provider}).`);
-    }
+    if (!key) throw new ServiceUnavailableException(`AI is not configured. Provide an API key or set ${this.envKeyName(cfg.provider)} on the API server (provider: ${cfg.provider}).`);
+    return { cfg, key };
+  }
+
+  async chat(message: string, serverId?: string, userId?: string, override?: { provider?: string; model?: string; baseUrl?: string; apiKey?: string }): Promise<{ reply: string; provider: string; model: string }> {
+    if (!message?.trim()) throw new BadRequestException('Message required');
+    if (message.length > 4000) throw new BadRequestException('Message is too long');
+        const { cfg, key } = await this.resolveConfig(userId, override);
     const context = await this.contextFor(serverId, userId);
     const system = [
       'You are the SILENTPANEL assistant for a Minecraft hosting panel.',
