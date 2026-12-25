@@ -834,9 +834,10 @@ function IntegrationsGroup({ settings }: { settings: PanelSettings }) {
   }
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
-      <form onSubmit={handleSubmit} noValidate className="panel min-w-0 p-5 sm:p-6">
-        <h2 className="section-title">Integrations</h2>
+    <div className="space-y-5">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <form onSubmit={handleSubmit} noValidate className="panel min-w-0 p-5 sm:p-6">
+          <h2 className="section-title">Integrations</h2>
         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
           Switches for optional panel integrations. They update real stored settings and visible status indicators.
         </p>
@@ -932,6 +933,190 @@ function IntegrationsGroup({ settings }: { settings: PanelSettings }) {
           </div>
         </div>
       </div>
+      </div>
+      <AiByokCard />
+      <CloudflareDnsCard />
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ AI BYOK */
+
+function AiByokCard() {
+  const { api } = useData()
+  const toast = useToast()
+  const [configured, setConfigured] = useState(false)
+  const [provider, setProvider] = useState('openai')
+  const [model, setModel] = useState('')
+  const [baseUrl, setBaseUrl] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [safetyMode, setSafetyMode] = useState('read-only')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | undefined>()
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const c: any = await (api as any).aiConfig?.() ?? await fetch('/api/v1/ai/config', { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }).then((r) => r.json())
+        if (cancelled) return
+        setConfigured(Boolean(c?.configured))
+        if (c?.provider) setProvider(c.provider)
+        if (c?.model) setModel(c.model)
+        if (c?.baseUrl) setBaseUrl(c.baseUrl)
+        if (c?.safetyMode) setSafetyMode(c.safetyMode)
+      } catch {}
+    })()
+    return () => { cancelled = true }
+  }, [])
+
+  const handleSave = async () => {
+    setSaving(true)
+    setError(undefined)
+    try {
+      await fetch('/api/v1/ai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+        body: JSON.stringify({ provider, model, baseUrl, apiKey, safetyMode }),
+      })
+      setConfigured(true)
+      setApiKey('')
+      toast.success('AI settings saved', 'Your API key is stored encrypted.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save AI settings.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleRemove = async () => {
+    setSaving(true)
+    try {
+      await fetch('/api/v1/ai/config', { method: 'DELETE', headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } })
+      setConfigured(false)
+      setApiKey('')
+      toast.success('AI key removed', 'The panel will fall back to server env keys.')
+    } catch {}
+    finally { setSaving(false) }
+  }
+
+  return (
+    <div className="panel p-5 sm:p-6">
+      <h2 className="section-title">AI assistant (BYOK)</h2>
+      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+        Store your own API key for the panel assistant. Keys are encrypted at rest.
+      </p>
+      <ErrorBanner message={error} />
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field label="Provider">
+          <Select value={provider} onChange={(e) => setProvider(e.target.value)}>
+            <option value="openai">OpenAI</option>
+            <option value="openai-compatible">OpenAI-compatible</option>
+            <option value="gemini">Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="ollama">Ollama</option>
+          </Select>
+        </Field>
+        <Field label="Model">
+          <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-4o-mini" />
+        </Field>
+        <Field label="Base URL (optional)">
+          <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" />
+        </Field>
+        <Field label="Safety mode">
+          <Select value={safetyMode} onChange={(e) => setSafetyMode(e.target.value)}>
+            <option value="read-only">Read-only</option>
+            <option value="tools">Tools enabled</option>
+          </Select>
+        </Field>
+        <Field label="API key">
+          <Input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={configured ? '•••• (stored)' : 'Paste key'} />
+        </Field>
+      </div>
+      <div className="mt-4 flex items-center gap-2">
+        <Button variant="primary" onClick={handleSave} loading={saving} disabled={saving}>
+          {saving ? 'Saving…' : 'Save AI key'}
+        </Button>
+        {configured ? (
+          <Button variant="secondary" onClick={handleRemove} disabled={saving}>Remove key</Button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/* ----------------------------------------------------------- Cloudflare DNS */
+
+function CloudflareDnsCard() {
+  const toast = useToast()
+  const [hostname, setHostname] = useState('')
+  const [type, setType] = useState('A')
+  const [content, setContent] = useState('')
+  const [proxied, setProxied] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | undefined>()
+  const [result, setResult] = useState<any>(null)
+
+  const handleSync = async () => {
+    setSaving(true)
+    setError(undefined)
+    setResult(null)
+    try {
+      const token = localStorage.getItem('token')
+      const res = await fetch('/api/v1/integrations/cloudflare/dns/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ hostname, type, content, proxied }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data?.message || 'Sync failed')
+      setResult(data)
+      toast.success('DNS synced', 'Cloudflare record created or reused.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Sync failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="panel p-5 sm:p-6">
+      <h2 className="section-title">Cloudflare DNS sync</h2>
+      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+        Create or reuse a DNS record in a connected Cloudflare zone.
+      </p>
+      <ErrorBanner message={error} />
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field label="Hostname">
+          <Input value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="mc.example.com" />
+        </Field>
+        <Field label="Type">
+          <Select value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="A">A</option>
+            <option value="AAAA">AAAA</option>
+            <option value="CNAME">CNAME</option>
+          </Select>
+        </Field>
+        <Field label="Content (IP or target)">
+          <Input value={content} onChange={(e) => setContent(e.target.value)} placeholder="1.2.3.4" />
+        </Field>
+        <Field label="Proxied">
+          <Select value={proxied ? 'yes' : 'no'} onChange={(e) => setProxied(e.target.value === 'yes')}>
+            <option value="no">DNS only</option>
+            <option value="yes">Proxied</option>
+          </Select>
+        </Field>
+      </div>
+      <div className="mt-4 flex items-center gap-2">
+        <Button variant="primary" onClick={handleSync} loading={saving} disabled={saving || !hostname || !content}>
+          {saving ? 'Syncing…' : 'Sync DNS record'}
+        </Button>
+      </div>
+      {result ? (
+        <p className="mt-3 text-xs text-muted-foreground">
+          Zone: {result.zone?.name} · Record: {result.record?.id} {result.created ? '(created)' : '(existing)'}
+        </p>
+      ) : null}
     </div>
   )
 }
