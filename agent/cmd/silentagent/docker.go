@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
@@ -49,6 +50,21 @@ func ensureVolume(name string) error {
 	return nil
 }
 
+
+func ensureImage(ctx context.Context, ref string) error {
+	_, _, err := dockerClient.ImageInspectWithRaw(ctx, ref)
+	if err == nil {
+		return nil
+	}
+	rc, err := dockerClient.ImagePull(ctx, ref, image.PullOptions{})
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	_, err = io.Copy(io.Discard, rc)
+	return err
+}
+
 func dockerCreate(w http.ResponseWriter, r *http.Request) {
 	var req CreateServerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -65,6 +81,11 @@ func dockerCreate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "docker unavailable: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
+	}
+
+	if err := ensureImage(ctx, req.Image); err != nil {
+		http.Error(w, "image pull: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	volumeName := "sp-data-" + req.ServerID
