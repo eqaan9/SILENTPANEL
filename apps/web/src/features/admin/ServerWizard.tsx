@@ -59,7 +59,7 @@ const STEPS = [
 ]
 
 export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { data, api, refresh } = useData()
+  const { data, api: dataApi, refresh } = useData()
   const { user, isAdmin } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
@@ -282,7 +282,7 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
     setPhase('creating')
     setError(null)
     try {
-      const server = await api.createServer({
+      const server = await dataApi.createServer({
         name: name.trim(),
         ownerId: owner,
         nodeId,

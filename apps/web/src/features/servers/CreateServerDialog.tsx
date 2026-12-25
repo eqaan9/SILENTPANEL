@@ -16,7 +16,7 @@ import { compatibleJavaVersions, recommendedJavaVersion } from '@/lib/java'
 
 export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { user } = useAuth()
-  const { data, api } = useData()
+  const { data, api: dataApi } = useData()
   const toast = useToast()
   const navigate = useNavigate()
   const formId = useId()
@@ -125,7 +125,7 @@ export function CreateServerDialog({ open, onClose }: { open: boolean; onClose: 
     if (!eula) return setError('Accept the Minecraft EULA before deploying a server.')
     setSubmitting(true)
     try {
-      const server = await api.createServer({
+      const server = await dataApi.createServer({
         name: trimmed,
         ownerId: user.id,
         nodeId,
