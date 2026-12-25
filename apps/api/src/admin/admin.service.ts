@@ -116,17 +116,59 @@ export class AdminService {
     return safe;
   }
 
-  async createUser(data: { email: string; username: string; password: string; roleId?: string }) {
+  async createUser(data: { email: string; username: string; password: string; roleId?: string; role?: string }) {
     if (!data.email || !data.username || !data.password || data.password.length < 8) throw new BadRequestException('Email, username and an 8+ character password are required');
     const existing = await prisma.user.findFirst({ where: { OR: [{ email: data.email }, { username: data.username }] } });
     if (existing) throw new BadRequestException('Email or username already exists');
-    const role = data.roleId ? await prisma.role.findUnique({ where: { id: data.roleId } }) : await prisma.role.findUnique({ where: { name: 'customer' } });
+    const roleName = data.role === 'admin' ? 'administrator' : data.role || 'customer';
+    const role = data.roleId
+      ? await prisma.role.findUnique({ where: { id: data.roleId } })
+      : await prisma.role.findUnique({ where: { name: roleName } });
     if (!role) throw new BadRequestException('Role not found');
     const bcrypt = await import('bcrypt');
     const passwordHash = await bcrypt.hash(data.password, 12);
     return prisma.user.create({
       data: { email: data.email, username: data.username, passwordHash, roleId: role.id },
       select: { id: true, email: true, username: true, role: { select: { name: true } } },
+    });
+  }
+
+  async updateUser(id: string, patch: { username?: string; email?: string; role?: string; roleId?: string; suspended?: boolean }) {
+    const user = await this.getUser(id);
+    const data: any = {};
+    if (patch.username !== undefined) {
+      const username = String(patch.username).trim();
+      if (username.length < 3 || username.length > 20) throw new BadRequestException('Username must be 3-20 characters');
+      const taken = await prisma.user.findFirst({ where: { username, NOT: { id } } });
+      if (taken) throw new BadRequestException('Username already exists');
+      data.username = username;
+    }
+    if (patch.email !== undefined) {
+      const email = String(patch.email).trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new BadRequestException('Invalid email');
+      const taken = await prisma.user.findFirst({ where: { email, NOT: { id } } });
+      if (taken) throw new BadRequestException('Email already exists');
+      data.email = email;
+    }
+    if (patch.suspended !== undefined) data.suspended = Boolean(patch.suspended);
+    let roleId = patch.roleId;
+    if (!roleId && patch.role) {
+      const roleName = patch.role === 'admin' ? 'administrator' : patch.role;
+      const role = await prisma.role.findUnique({ where: { name: roleName } });
+      if (!role) throw new BadRequestException('Role not found');
+      roleId = role.id;
+    }
+    if (roleId) {
+      if (user.role.name === 'owner' && roleId !== user.roleId) {
+        const owners = await prisma.user.count({ where: { role: { name: 'owner' } } });
+        if (owners <= 1) throw new BadRequestException('Cannot demote the last owner');
+      }
+      data.roleId = roleId;
+    }
+    return prisma.user.update({
+      where: { id },
+      data,
+      select: { id: true, email: true, username: true, suspended: true, role: { select: { name: true } } },
     });
   }
 
@@ -140,13 +182,20 @@ export class AdminService {
     return prisma.user.update({ where: { id }, data: { suspended: false } });
   }
 
-  async deleteUser(id: string) {
+  async deleteUser(id: string, reassignToId?: string) {
     const user = await this.getUser(id);
     if (user.role.name === 'owner') {
       const owners = await prisma.user.count({ where: { role: { name: 'owner' } } });
       if (owners <= 1) throw new BadRequestException('Cannot delete the last owner account');
     }
-    await prisma.server.updateMany({ where: { ownerId: id }, data: { ownerId: id } }).catch(() => {});
+    const owned = await prisma.server.count({ where: { ownerId: id } });
+    if (owned > 0) {
+      if (!reassignToId || reassignToId === id) throw new BadRequestException('Reassign this user\'s servers before deleting the account');
+      const target = await prisma.user.findUnique({ where: { id: reassignToId } });
+      if (!target) throw new BadRequestException('Reassignment target not found');
+      await prisma.server.updateMany({ where: { ownerId: id }, data: { ownerId: reassignToId } });
+    }
+    await prisma.serverSubuser.deleteMany({ where: { userId: id } });
     return prisma.user.delete({ where: { id } });
   }
 

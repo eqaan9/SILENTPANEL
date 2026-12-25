@@ -1,4 +1,6 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Req, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+const jwt = require('jsonwebtoken');
 import { ServersService } from './servers.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../auth/admin.guard';
@@ -9,8 +11,21 @@ import { CreateServerDto, UpdateServerSettingsDto, ServerCommandDto, ServerPlaye
 export class ServersController {
   constructor(private readonly svc: ServersService) {}
 
+  private elevated(req: any): boolean {
+    const token = req.headers?.['x-admin-token'];
+    if (!token || typeof token !== 'string') return false;
+    try {
+      const payload: any = jwt.verify(token, process.env.JWT_SECRET as string);
+      return Boolean(payload?.adminVerified && payload?.sub === req.user?.sub);
+    } catch { return false; }
+  }
+
   private ctx(req: any) {
-    return { userId: req.user.sub as string, isAdmin: this.svc.isAdminRole(req.user.role), role: req.user.role as string };
+    return {
+      userId: req.user.sub as string,
+      isAdmin: this.svc.isAdminRole(req.user.role) && this.elevated(req),
+      role: req.user.role as string,
+    };
   }
 
   @Get()
@@ -24,7 +39,7 @@ export class ServersController {
     const admin = this.svc.isAdminRole(req.user.role);
     return this.svc.create({
       name: dto.name,
-      ownerId: admin && dto.ownerId ? dto.ownerId : req.user.sub,
+      ownerId: admin && this.elevated(req) && dto.ownerId ? dto.ownerId : req.user.sub,
       nodeId: dto.nodeId,
       software: dto.software,
       version: dto.version,
@@ -34,7 +49,9 @@ export class ServersController {
       diskMb: dto.diskMb,
       allocationId: dto.allocationId,
       startupCmd: dto.startupCmd,
-    });
+      joinAddress: (dto as any).joinAddress,
+      description: (dto as any).description,
+    } as any);
   }
 
   @Post(':id/start')
@@ -70,9 +87,35 @@ export class ServersController {
   resources(@Param('id') id: string, @Req() req: any) { const c = this.ctx(req); return this.svc.resources(id, c.userId, c.isAdmin, c.role); }
 
   @Get(':id/metrics')
-  metrics(@Param('id') id: string, @Query('limit') limit: string | undefined, @Req() req: any) {
+  metrics(@Param('id') id: string, @Query('limit') limit: string | undefined, @Query('minutes') minutes: string | undefined, @Req() req: any) {
     const c = this.ctx(req);
-    return this.svc.metrics(id, c.userId, c.isAdmin, c.role, limit ? Number(limit) : 60);
+    return this.svc.metrics(id, c.userId, c.isAdmin, c.role, limit ? Number(limit) : 120, minutes ? Number(minutes) : undefined);
+  }
+
+  @Get(':id/logs')
+  logs(@Param('id') id: string, @Query('tail') tail: string | undefined, @Req() req: any) {
+    const c = this.ctx(req);
+    return this.svc.logs(id, c.userId, c.isAdmin, c.role, tail ? Number(tail) : 300);
+  }
+
+  @Post(':id/icon')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 256 * 1024 } }))
+  uploadIcon(@Param('id') id: string, @Req() req: any, @UploadedFile() file: any) {
+    if (!file?.buffer) throw new BadRequestException('file required');
+    const c = this.ctx(req);
+    return this.svc.uploadIcon(id, file.buffer, c.userId, c.isAdmin, c.role);
+  }
+
+  @Delete(':id/icon')
+  removeIcon(@Param('id') id: string, @Req() req: any) {
+    const c = this.ctx(req);
+    return this.svc.removeIcon(id, c.userId, c.isAdmin, c.role);
+  }
+
+  @Get(':id/players/overview')
+  playersOverview(@Param('id') id: string, @Req() req: any) {
+    const c = this.ctx(req);
+    return this.svc.playersOverview(id, c.userId, c.isAdmin, c.role);
   }
 
   @Get(':id/allocations')

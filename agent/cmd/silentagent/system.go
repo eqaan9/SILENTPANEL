@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -56,12 +57,50 @@ func readSystemInfo() SystemInfo {
 		info.DiskUsedGb = float64(totalBytes-freeBytes) / (1024 * 1024 * 1024)
 	}
 
-	// cpu percent (approx via loadavg)
+	// cpu percent (approx via loadavg, normalized by core count, clamped to 100)
 	data, _ := os.ReadFile("/proc/loadavg")
 	fields := strings.Fields(string(data))
 	if len(fields) > 0 {
 		if v, err := strconv.ParseFloat(fields[0], 64); err == nil {
-			info.CPUPercent = v * 100
+			cores := runtime.NumCPU()
+			if cores < 1 {
+				cores = 1
+			}
+			pct := (v / float64(cores)) * 100
+			if pct > 100 {
+				pct = 100
+			}
+			if pct < 0 {
+				pct = 0
+			}
+			info.CPUPercent = pct
+		}
+	}
+
+	// network totals from /proc/net/dev (all interfaces except loopback)
+	if nf, err := os.Open("/proc/net/dev"); err == nil {
+		defer nf.Close()
+		nsc := bufio.NewScanner(nf)
+		for nsc.Scan() {
+			line := nsc.Text()
+			if !strings.Contains(line, ":") {
+				continue
+			}
+			parts := strings.SplitN(line, ":", 2)
+			iface := strings.TrimSpace(parts[0])
+			if iface == "lo" {
+				continue
+			}
+			f := strings.Fields(parts[1])
+			if len(f) < 16 {
+				continue
+			}
+			if rx, err := strconv.ParseUint(f[0], 10, 64); err == nil {
+				info.NetworkRx += rx
+			}
+			if tx, err := strconv.ParseUint(f[8], 10, 64); err == nil {
+				info.NetworkTx += tx
+			}
 		}
 	}
 	return info

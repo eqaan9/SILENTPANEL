@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Req } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
+import { EnrollmentService } from '../enrollment/enrollment.service';
 import { NodesService } from './nodes.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../auth/admin.guard';
@@ -7,7 +8,7 @@ import { CreateNodeDto, UpdateNodeDto } from './dto/create-node.dto';
 @Controller('nodes')
 @UseGuards(JwtAuthGuard)
 export class NodesController {
-  constructor(private readonly svc: NodesService) {}
+  constructor(private readonly svc: NodesService, private readonly enrollment: EnrollmentService) {}
 
   @Get()
   list(@Req() req: any) { return this.svc.list(req.user.sub, req.user.role === 'owner' || req.user.role === 'administrator'); }
@@ -16,7 +17,7 @@ export class NodesController {
   get(@Param('id') id: string, @Req() req: any) { return this.svc.get(id, req.user.sub, req.user.role === 'owner' || req.user.role === 'administrator'); }
 
   @Get(':id/health')
-  health(@Param('id') id: string, @Req() req: any) { return this.svc.health(id, req.user.sub, req.user.role === 'owner' || req.user.role === 'administrator'); }
+  health(@Param('id') id: string, @Req() req: any, @Query('minutes') minutes?: string) { return this.svc.health(id, req.user.sub, req.user.role === 'owner' || req.user.role === 'administrator', minutes ? Number(minutes) : undefined); }
 
   @Get(':id/allocations')
   allocations(@Param('id') id: string, @Req() req: any) { return this.svc.listAllocations(id, req.user.sub, req.user.role === 'owner' || req.user.role === 'administrator'); }
@@ -30,6 +31,32 @@ export class NodesController {
   @Patch(':id')
   @UseGuards(AdminGuard)
   update(@Param('id') id: string, @Body() dto: UpdateNodeDto) { return this.svc.update(id, dto); }
+
+  @Post(':id/enrollment-token')
+  @UseGuards(AdminGuard)
+  async enrollmentToken(@Param('id') id: string, @Req() req: any) {
+    const node = await this.svc.get(id, req.user.sub, true);
+    if (node.status === 'online' && node.hasSecret) {
+      return { alreadyEnrolled: true, nodeId: node.id, status: node.status };
+    }
+    const minutes = Math.min(Math.max(Number(process.env.ENROLLMENT_TIMEOUT_MIN ?? 60), 5), 1440);
+    const token = await this.enrollment.createToken(req.user.sub, minutes, id);
+    const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'http';
+    const host = req.headers['x-forwarded-host'] || req.headers.host;
+    const apiBase = process.env.PANEL_PUBLIC_URL || `${proto}://${host}/api/v1`;
+    const installer = process.env.INSTALLER_URL || 'https://raw.githubusercontent.com/eqaan9/SILENTPANEL/main/install.sh';
+    const address = node.connectionMode === 'direct' ? (node.publicAddress || '') : (node.publicAddress || '');
+    const envParts = [
+      `PANEL_URL=${apiBase}`,
+      `ENROLLMENT_TOKEN=${token.token}`,
+      `NODE_NAME=${node.name}`,
+      ...(address ? [`PUBLIC_ADDRESS=${address}`] : []),
+      ...(node.location ? [`NODE_LOCATION=${node.location}`] : []),
+      `CONNECTION_MODE=${node.connectionMode || 'outbound'}`,
+    ];
+    const command = `curl -fsSL ${installer} | sudo ${envParts.join(' ')} bash -s -- install node`;
+    return { alreadyEnrolled: false, nodeId: node.id, token: token.token, expiresAt: token.expiresAt, command, panelUrl: apiBase };
+  }
 
   @Post(':id/maintenance')
   @UseGuards(AdminGuard)

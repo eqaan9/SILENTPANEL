@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Delete, Param, Body, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Param, Body, Req, Res, UseGuards } from '@nestjs/common';
+import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { BackupsService } from './backups.service';
 
@@ -22,6 +23,14 @@ export class BackupsController {
   @Post('servers/:id/backups/:backupId/restore')
   restore(@Param('id') id: string, @Param('backupId') backupId: string, @Req() req: any) {
     return this.svc.restore(backupId, req.user.sub, this.admin(req));
+  }
+
+  @Get('servers/:id/backups/:backupId/download')
+  async download(@Param('id') id: string, @Param('backupId') backupId: string, @Req() req: any, @Res() res: Response) {
+    const { buffer, filename } = await this.svc.download(backupId, req.user.sub, this.admin(req));
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   }
 
   @Post('servers/:id/backups/:backupId/verify')

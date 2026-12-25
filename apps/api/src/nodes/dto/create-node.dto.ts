@@ -35,6 +35,22 @@ export class CreateNodeDto {
   @IsOptional()
   @IsNumber()
   diskMb?: number;
+
+  @IsOptional()
+  @IsString()
+  diskType?: string;
+
+  @IsOptional()
+  @IsString()
+  sftpAddress?: string;
+
+  @IsOptional()
+  @IsNumber()
+  sftpPort?: number;
+
+  @IsOptional()
+  @IsNumber()
+  servicePort?: number;
 }
 
 export class UpdateNodeDto {

@@ -124,11 +124,18 @@ run_node() {
   local node_name="${NODE_NAME:-$(hostname)}"
   local public_address="${PUBLIC_ADDRESS:-}"
   local node_location="${NODE_LOCATION:-}"
+  local connection_mode="${CONNECTION_MODE:-outbound}"
+  case "$connection_mode" in direct|outbound) ;; *) die "CONNECTION_MODE must be direct or outbound" ;; esac
 
-  if [ -z "$panel_url" ] || [ -z "$enrollment_token" ] || [ -z "$public_address" ]; then
+  if [ -z "$panel_url" ] || [ -z "$enrollment_token" ] || { [ "$connection_mode" = "direct" ] && [ -z "$public_address" ]; }; then
     require_tty || {
-      err "PANEL_URL, ENROLLMENT_TOKEN and PUBLIC_ADDRESS are required in non-interactive mode."
-      err "Example: PANEL_URL=https://panel.example.com/api/v1 ENROLLMENT_TOKEN=... PUBLIC_ADDRESS=1.2.3.4"
+      if [ "$connection_mode" = "direct" ]; then
+        err "PANEL_URL, ENROLLMENT_TOKEN and PUBLIC_ADDRESS are required in non-interactive mode for direct nodes."
+        err "Example: PANEL_URL=https://panel.example.com/api/v1 ENROLLMENT_TOKEN=... PUBLIC_ADDRESS=1.2.3.4 CONNECTION_MODE=direct"
+      else
+        err "PANEL_URL and ENROLLMENT_TOKEN are required in non-interactive mode."
+        err "Example: PANEL_URL=https://panel.example.com/api/v1 ENROLLMENT_TOKEN=... CONNECTION_MODE=outbound"
+      fi
       return 1
     }
   fi
@@ -143,10 +150,12 @@ run_node() {
     enrollment_token="$(ask_secret "Enrollment token (hidden)")"
   fi
   [ -n "$enrollment_token" ] || die "ENROLLMENT_TOKEN is required"
-  if [ -z "$public_address" ]; then
+  if [ "$connection_mode" = "direct" ] && [ -z "$public_address" ]; then
     public_address="$(ask "Public IP address of this node" "$(public_ip)")"
   fi
-  [ -n "$public_address" ] || die "PUBLIC_ADDRESS is required"
+  if [ "$connection_mode" = "direct" ]; then
+    [ -n "$public_address" ] || die "PUBLIC_ADDRESS is required for direct connection mode"
+  fi
   if can_prompt && [ -z "${NODE_NAME:-}" ]; then
     node_name="$(ask "Node name" "$node_name")"
   fi
@@ -154,7 +163,8 @@ run_node() {
   section "Summary"
   echo "  Panel API URL   : ${panel_url}"
   echo "  Node name       : ${node_name}"
-  echo "  Public address  : ${public_address}"
+  echo "  Connection mode : ${connection_mode}"
+  echo "  Public address  : ${public_address:-not set (outbound)}"
   echo "  Location        : ${node_location:-not set}"
   echo "  Installation    : ${APP_DIR}"
   echo "  Components      : Docker Engine, Go toolchain (if needed), silentagent service"
@@ -193,6 +203,7 @@ run_node() {
     printf 'NODE_NAME=%s\n' "$node_name"
     printf 'PUBLIC_ADDRESS=%s\n' "$public_address"
     printf 'NODE_LOCATION=%s\n' "$node_location"
+    printf 'CONNECTION_MODE=%s\n' "$connection_mode"
   } >/etc/silentpanel/agent.env
   chown root:"$SERVICE_USER" /etc/silentpanel/agent.env
   chmod 640 /etc/silentpanel/agent.env
@@ -253,7 +264,11 @@ EOF
   fi
   echo "  Service        : systemctl status silentagent"
   echo "  Logs           : journalctl -u silentagent -n 100 --no-pager"
-  echo "  Agent endpoint : http://${public_address}:8443 (authenticated by HMAC signature)"
+  if [ "$connection_mode" = "direct" ]; then
+    echo "  Agent endpoint : http://${public_address}:8443 (authenticated by HMAC signature)"
+  else
+    echo "  Agent endpoint : outbound enrollment and heartbeats only; open inbound port 8443 for remote server management"
+  fi
   echo "  Node ID        : $(python3 -c 'import json; print(json.load(open("/var/lib/silentpanel-agent/agent.json")).get("nodeId",""))' 2>/dev/null || echo unknown)"
   info "The node appears online in the panel after the next heartbeat (about 30 seconds)."
 }

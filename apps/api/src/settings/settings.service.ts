@@ -5,8 +5,19 @@ export const SETTING_DEFAULTS: Record<string, any> = {
   registrationEnabled: true,
   registrationRequireInvite: false,
   panelName: 'SILENTPANEL',
+  supportEmail: '',
   maintenanceMode: false,
-  defaultTheme: 'obsidian',
+  requireEmailVerification: false,
+  defaultTheme: 'silent',
+  defaultAccent: 'teal',
+  defaultMode: 'dark',
+  defaultConnectionMode: 'outbound',
+  heartbeatIntervalSec: 30,
+  enrollmentTimeoutMin: 60,
+  maintenanceBannerEnabled: false,
+  maintenanceBannerText: '',
+  discordAlertsEnabled: false,
+  emailProviderEnabled: false,
   serverDefaults: { memoryMb: 2048, cpuLimit: 2, diskMb: 20480 },
   ai: { provider: 'openai', model: '', baseUrl: '' },
   email: { host: '', port: 587, user: '', secure: false },
@@ -37,9 +48,14 @@ export class SettingsService {
       // known keys are type-checked below.
       return prisma.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } });
     }
-    if (key === 'registrationEnabled' || key === 'registrationRequireInvite' || key === 'maintenanceMode') {
+    if (['registrationEnabled', 'registrationRequireInvite', 'maintenanceMode', 'requireEmailVerification', 'maintenanceBannerEnabled', 'discordAlertsEnabled', 'emailProviderEnabled'].includes(key)) {
       value = Boolean(value);
     }
+    if (key === 'heartbeatIntervalSec') value = Math.min(Math.max(Number(value) || 30, 5), 300);
+    if (key === 'enrollmentTimeoutMin') value = Math.min(Math.max(Number(value) || 60, 5), 1440);
+    if (key === 'supportEmail') value = String(value ?? '').trim().toLowerCase().slice(0, 200);
+    if (key === 'maintenanceBannerText') value = String(value ?? '').slice(0, 300);
+    if (key === 'defaultConnectionMode' && value !== 'direct') value = 'outbound';
     if (key === 'panelName') value = String(value || 'SILENTPANEL').slice(0, 80);
     return prisma.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } });
   }
@@ -58,9 +74,20 @@ export class SettingsService {
     return {
       registrationEnabled: all.registrationEnabled !== false,
       registrationRequireInvite: Boolean(all.registrationRequireInvite),
+      requireEmailVerification: Boolean(all.requireEmailVerification),
       panelName: all.panelName || 'SILENTPANEL',
+      supportEmail: all.supportEmail || '',
       maintenanceMode: Boolean(all.maintenanceMode),
-      defaultTheme: all.defaultTheme || 'obsidian',
+      maintenanceBannerEnabled: Boolean(all.maintenanceBannerEnabled),
+      maintenanceBannerText: all.maintenanceBannerText || '',
+      defaultTheme: ['silent', 'prism', 'nexus'].includes(all.defaultTheme) ? all.defaultTheme : 'silent',
+      defaultAccent: all.defaultAccent || 'teal',
+      defaultMode: all.defaultMode === 'light' ? 'light' : 'dark',
+      defaultConnectionMode: all.defaultConnectionMode === 'direct' ? 'direct' : 'outbound',
+      heartbeatIntervalSec: Number(all.heartbeatIntervalSec) || 30,
+      enrollmentTimeoutMin: Number(all.enrollmentTimeoutMin) || 60,
+      discordAlertsEnabled: Boolean(all.discordAlertsEnabled),
+      emailProviderEnabled: Boolean(all.emailProviderEnabled),
     };
   }
 }

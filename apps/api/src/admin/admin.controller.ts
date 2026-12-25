@@ -36,6 +36,11 @@ export class AdminController {
   @Get('users/:id')
   user(@Param('id') id: string) { return this.admin.getUser(id); }
 
+  @Patch('users/:id')
+  updateUser(@Param('id') id: string, @Body() body: { username?: string; email?: string; role?: string; roleId?: string; suspended?: boolean }) {
+    return this.admin.updateUser(id, body);
+  }
+
   @Post('users/:id/suspend')
   suspend(@Param('id') id: string) { return this.admin.suspendUser(id); }
 
@@ -43,7 +48,7 @@ export class AdminController {
   unsuspend(@Param('id') id: string) { return this.admin.unsuspendUser(id); }
 
   @Delete('users/:id')
-  deleteUser(@Param('id') id: string) { return this.admin.deleteUser(id); }
+  deleteUser(@Param('id') id: string, @Query('reassignToId') reassignToId?: string) { return this.admin.deleteUser(id, reassignToId); }
 
   @Post('users/:id/reset-password')
   resetPassword(@Param('id') id: string, @Body() dto: ResetPasswordDto) {

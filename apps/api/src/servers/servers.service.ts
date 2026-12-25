@@ -65,39 +65,51 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     return role === 'owner' || role === 'administrator';
   }
 
-  private async canAccess(serverId: string, userId: string, role: string, write = false) {
+  private async canAccess(serverId: string, userId: string, role: string, write = false, permission?: string) {
     const server = await prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new NotFoundException('Server not found');
     if (this.isAdmin(role) || server.ownerId === userId) return server;
     const sub = await prisma.serverSubuser.findUnique({ where: { serverId_userId: { serverId, userId } } });
     if (sub && sub.permissions.length) {
-      if (!write || sub.permissions.includes('control') || sub.permissions.includes('*')) return server;
+      if (!write) return server;
+      const needed = permission ? [permission] : [];
+      const allowed = sub.permissions.includes('*') || sub.permissions.includes('control') || needed.some((p) => sub.permissions.includes(p));
+      if (allowed) return server;
     }
+    throw new ForbiddenException('Not allowed');
+  }
+
+  private async canDo(serverId: string, userId: string, role: string, permission: string) {
+    const server = await prisma.server.findUnique({ where: { id: serverId } });
+    if (!server) throw new NotFoundException('Server not found');
+    if (this.isAdmin(role) || server.ownerId === userId) return server;
+    const sub = await prisma.serverSubuser.findUnique({ where: { serverId_userId: { serverId, userId } } });
+    if (sub && (sub.permissions.includes('*') || sub.permissions.includes(permission) || (permission === 'power' && sub.permissions.includes('control')))) return server;
     throw new ForbiddenException('Not allowed');
   }
 
   async list(userId?: string, isAdmin?: boolean) {
     if (isAdmin) {
-      return prisma.server.findMany({ orderBy: { createdAt: 'desc' }, include: { allocations: true, node: { select: { id: true, name: true } } } });
+      return prisma.server.findMany({ orderBy: { createdAt: 'desc' }, include: { allocations: true, node: { select: { id: true, name: true, publicAddress: true } }, metrics: { orderBy: { recordedAt: 'desc' }, take: 1 } } });
     }
     if (!userId) return [];
     const subIds = (await prisma.serverSubuser.findMany({ where: { userId }, select: { serverId: true } })).map((s) => s.serverId);
     return prisma.server.findMany({
       where: { OR: [{ ownerId: userId }, { id: { in: subIds } }] },
       orderBy: { createdAt: 'desc' },
-      include: { allocations: true, node: { select: { id: true, name: true } } },
+      include: { allocations: true, node: { select: { id: true, name: true, publicAddress: true } }, metrics: { orderBy: { recordedAt: 'desc' }, take: 1 } },
     });
   }
 
   async get(id: string, userId?: string, isAdmin?: boolean, role = 'customer') {
     if (isAdmin) {
-      const s = await prisma.server.findUnique({ where: { id }, include: { allocations: true, node: true } });
+      const s = await prisma.server.findUnique({ where: { id }, include: { allocations: true, node: true, metrics: { orderBy: { recordedAt: 'desc' }, take: 1 } } });
       if (!s) throw new NotFoundException('Server not found');
       return s;
     }
     if (!userId) throw new ForbiddenException('Not allowed');
     const s = await this.canAccess(id, userId, role);
-    const full = await prisma.server.findUnique({ where: { id }, include: { allocations: true, node: true } });
+    const full = await prisma.server.findUnique({ where: { id }, include: { allocations: true, node: true, metrics: { orderBy: { recordedAt: 'desc' }, take: 1 } } });
     return full ?? s;
   }
 
@@ -115,8 +127,17 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     const ALLOWED_SOFTWARE = ['paper', 'spigot', 'purpur', 'fabric', 'forge', 'vanilla', 'velocity', 'waterfall'];
     const software = (data.software ?? '').toLowerCase();
     if (!ALLOWED_SOFTWARE.includes(software)) throw new BadRequestException('Unsupported server software');
-    const node = await prisma.node.findUnique({ where: { id: data.nodeId } });
+    const node = await prisma.node.findUnique({ where: { id: data.nodeId }, include: { servers: true } });
     if (!node) throw new BadRequestException('Node not found');
+    const requestedMem = Math.max(128, Math.floor(Number(data.memoryMb) || 0));
+    const requestedCpu = Math.max(0.1, Number(data.cpuLimit) || 0);
+    const requestedDisk = Math.max(128, Math.floor(Number(data.diskMb) || 0));
+    const usedMem = node.servers.reduce((sum, s) => sum + s.memoryMb, 0);
+    const usedCpu = node.servers.reduce((sum, s) => sum + s.cpuLimit, 0);
+    const usedDisk = node.servers.reduce((sum, s) => sum + s.diskMb, 0);
+    if (node.memoryMb > 0 && usedMem + requestedMem > node.memoryMb) throw new BadRequestException('Node does not have enough free memory');
+    if (node.cpuCores > 0 && usedCpu + requestedCpu > node.cpuCores) throw new BadRequestException('Node does not have enough free CPU');
+    if (node.diskMb > 0 && usedDisk + requestedDisk > node.diskMb) throw new BadRequestException('Node does not have enough free disk');
     if (node.maintenance) throw new BadRequestException('Node is in maintenance mode');
     if (!node.agentSecret) throw new BadRequestException('Node is not enrolled');
     if (node.status !== 'online' || !node.lastHeartbeat || Date.now() - node.lastHeartbeat.getTime() > 120000) {
@@ -148,7 +169,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
         startupCmd: data.startupCmd,
         state: 'installing',
         lastStateChange: new Date(),
-        settings: { properties: { ...DEFAULT_PROPERTIES }, rconPassword },
+        settings: { properties: { ...DEFAULT_PROPERTIES }, rconPassword, ...(data as any).joinAddress ? { joinAddress: (data as any).joinAddress } : {}, ...(data as any).description ? { description: (data as any).description } : {} },
         primaryAllocationId: allocation.id,
         allocations: { connect: { id: allocation.id } },
       },
@@ -215,7 +236,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async start(id: string, userId?: string, isAdmin?: boolean, role = 'customer') {
-    const server = await this.get(id, userId, isAdmin, role);
+    const server = await this.canDo(id, userId as string, role, 'power');
     if (server.suspended) throw new BadRequestException('Server is suspended');
     if (server.state === 'running') return server;
     await this.updateState(id, 'starting');
@@ -237,7 +258,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async stop(id: string, userId?: string, isAdmin?: boolean, role = 'customer') {
-    const server = await this.get(id, userId, isAdmin, role);
+    const server = await this.canDo(id, userId as string, role, 'power');
     await this.updateState(id, 'stopping');
     try {
       await this.agent.stopServer(server.nodeId, id);
@@ -251,7 +272,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async restart(id: string, userId?: string, isAdmin?: boolean, role = 'customer') {
-    const server = await this.get(id, userId, isAdmin, role);
+    const server = await this.canDo(id, userId as string, role, 'power');
     await this.updateState(id, 'starting');
     try {
       await this.agent.restartServer(server.nodeId, id);
@@ -264,7 +285,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async kill(id: string, userId?: string, isAdmin?: boolean, role = 'customer') {
-    const server = await this.get(id, userId, isAdmin, role);
+    const server = await this.canDo(id, userId as string, role, 'power');
     try {
       await this.agent.killServer(server.nodeId, id);
       const st = await this.agent.stateServer(server.nodeId, id).catch(() => null);
@@ -356,9 +377,14 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async metrics(id: string, userId: string, isAdmin: boolean, role: string, limit = 60) {
+  async metrics(id: string, userId: string, isAdmin: boolean, role: string, limit = 60, minutes?: number) {
     await this.get(id, userId, isAdmin, role);
-    const rows = await prisma.serverMetric.findMany({ where: { serverId: id }, orderBy: { recordedAt: 'desc' }, take: Math.min(limit, 500) });
+    const range = minutes && minutes > 0 ? Math.min(minutes, 1440) : 0;
+    const rows = await prisma.serverMetric.findMany({
+      where: { serverId: id, ...(range ? { recordedAt: { gte: new Date(Date.now() - range * 60000) } } : {}) },
+      orderBy: { recordedAt: 'desc' },
+      take: Math.min(limit, 1000),
+    });
     return rows.reverse().map((r) => ({ ...r, networkRx: Number(r.networkRx), networkTx: Number(r.networkTx) }));
   }
 
@@ -386,21 +412,116 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async updateSettings(id: string, data: any, userId: string, isAdmin: boolean, role: string) {
-    const s = await this.get(id, userId, isAdmin, role);
+    const s = await this.canDo(id, userId, role, 'settings');
     const current: any = s.settings ?? {};
-    const props = { ...DEFAULT_PROPERTIES, ...(current.properties ?? {}), ...(data.properties ?? {}) };
-    const update: any = {
-      settings: { ...current, properties: props },
-    };
-    if (data.name !== undefined) update.name = String(data.name).trim().slice(0, 80);
-    if (data.memoryMb !== undefined) update.memoryMb = Math.max(128, Math.floor(Number(data.memoryMb)));
-    if (data.cpuLimit !== undefined) update.cpuLimit = Math.max(0.1, Number(data.cpuLimit));
-    if (data.diskMb !== undefined) update.diskMb = Math.max(128, Math.floor(Number(data.diskMb)));
+    const incomingProps = { ...(data.properties ?? {}) };
+    const props = { ...DEFAULT_PROPERTIES, ...(current.properties ?? {}), ...incomingProps };
+    const nextSettings: any = { ...current, properties: props };
+    if (data.joinAddress !== undefined) nextSettings.joinAddress = String(data.joinAddress).trim().toLowerCase().slice(0, 200);
+    if (data.description !== undefined) nextSettings.description = String(data.description).slice(0, 300);
+    if (data.javaFlags !== undefined) nextSettings.javaFlags = String(data.javaFlags).slice(0, 200);
+    if (data.autoRestart !== undefined) nextSettings.autoRestart = Boolean(data.autoRestart);
+    const update: any = { settings: nextSettings };
+    if (data.name !== undefined) {
+      const name = String(data.name).trim();
+      if (name.length < 2 || name.length > 48) throw new BadRequestException('Server name must be 2-48 characters');
+      update.name = name;
+    }
     if (data.startupCmd !== undefined) update.startupCmd = String(data.startupCmd).slice(0, 500);
     if (data.software !== undefined) update.software = String(data.software).toLowerCase();
     if (data.version !== undefined) update.version = String(data.version).trim();
     if (data.iconUrl !== undefined) update.iconUrl = data.iconUrl ? String(data.iconUrl).trim() : null;
-    return prisma.server.update({ where: { id }, data: update });
+    // Resource limits, ownership and node moves are administrative operations.
+    if (isAdmin) {
+      if (data.memoryMb !== undefined) update.memoryMb = Math.max(128, Math.floor(Number(data.memoryMb)));
+      if (data.cpuLimit !== undefined) update.cpuLimit = Math.max(0.1, Number(data.cpuLimit));
+      if (data.diskMb !== undefined) update.diskMb = Math.max(128, Math.floor(Number(data.diskMb)));
+      if (data.ownerId !== undefined && data.ownerId) update.ownerId = String(data.ownerId);
+      if (data.nodeId !== undefined && data.nodeId && data.nodeId !== s.nodeId) {
+        const node = await prisma.node.findUnique({ where: { id: data.nodeId } });
+        if (!node) throw new BadRequestException('Destination node not found');
+        if (node.maintenance) throw new BadRequestException('Destination node is in maintenance');
+        update.nodeId = node.id;
+      }
+    }
+    const saved = await prisma.server.update({ where: { id }, data: update });
+    // Best effort: write server.properties so changes apply on next server restart.
+    if (s.containerId && Object.keys(incomingProps).length) {
+      await this.writeServerProperties(s, props).catch(() => {});
+    }
+    return saved;
+  }
+
+  private propFileKey(key: string): string | null {
+    const map: Record<string, string> = {
+      motd: 'motd', maxPlayers: 'max-players', difficulty: 'difficulty', gamemode: 'gamemode',
+      viewDistance: 'view-distance', onlineMode: 'online-mode', pvp: 'pvp', hardcore: 'hardcore',
+      whitelist: 'white-list', simulationDistance: 'simulation-distance', levelName: 'level-name',
+      levelSeed: 'level-seed', allowNether: 'allow-nether', spawnProtection: 'spawn-protection',
+    };
+    return map[key] ?? null;
+  }
+
+  private async writeServerProperties(s: any, props: Record<string, any>) {
+    let existing = '';
+    try {
+      const res: any = await this.agent.fileRead(s.nodeId, s.id, '/server.properties');
+      existing = String(res?.content ?? '');
+    } catch {}
+    const lines = existing ? existing.split(/\r?\n/) : ['#Minecraft server properties'];
+    const seen = new Set<string>();
+    const updated = lines.map((line) => {
+      const idx = line.indexOf('=');
+      if (idx <= 0 || line.trim().startsWith('#')) return line;
+      const k = line.slice(0, idx).trim();
+      const propKey = Object.keys(props).find((pk) => this.propFileKey(pk) === k);
+      if (!propKey) return line;
+      seen.add(k);
+      return `${k}=${String(props[propKey])}`;
+    });
+    for (const [pk, value] of Object.entries(props)) {
+      const k = this.propFileKey(pk);
+      if (!k || seen.has(k)) continue;
+      updated.push(`${k}=${String(value)}`);
+    }
+    await this.agent.fileWrite(s.nodeId, s.id, '/server.properties', updated.join('\n') + '\n');
+  }
+
+  async logs(id: string, userId: string, isAdmin: boolean, role: string, tail = 300) {
+    const s = await this.canDo(id, userId, role, 'console');
+    if (!s.containerId) return { logs: '', state: s.state };
+    try {
+      const logs = await this.agent.logsServer(s.nodeId, id, Math.min(Math.max(tail, 20), 1000));
+      return { logs: logs ?? '', state: s.state };
+    } catch (e: any) {
+      throw new BadRequestException(`Could not read console logs: ${e?.message ?? e}`);
+    }
+  }
+
+  async uploadIcon(id: string, buffer: Buffer, userId: string, isAdmin: boolean, role: string) {
+    const s = await this.get(id, userId, isAdmin, role);
+    if (!buffer || buffer.length < 24) throw new BadRequestException('Icon file is empty');
+    if (buffer.length > 256 * 1024) throw new BadRequestException('Icon must be 256 KB or smaller');
+    const sig = buffer.subarray(0, 8).toString('hex');
+    if (sig !== '89504e470d0a1a0a') throw new BadRequestException('Icon must be a PNG image');
+    const width = buffer.readUInt32BE(16);
+    const height = buffer.readUInt32BE(20);
+    if (width !== 64 || height !== 64) throw new BadRequestException(`Server icon must be 64x64 pixels (got ${width}x${height})`);
+    if (s.containerId) {
+      await this.agent.fileWrite(s.nodeId, id, '/server-icon.png', '', buffer.toString('base64'));
+    }
+    const dataUrl = `data:image/png;base64,${buffer.toString('base64')}`;
+    const updated = await prisma.server.update({ where: { id }, data: { iconUrl: dataUrl } });
+    return { ok: true, iconUrl: updated.iconUrl, restartRequired: true };
+  }
+
+  async removeIcon(id: string, userId: string, isAdmin: boolean, role: string) {
+    const s = await this.get(id, userId, isAdmin, role);
+    if (s.containerId) {
+      await this.agent.fileDelete(s.nodeId, id, '/server-icon.png').catch(() => {});
+    }
+    await prisma.server.update({ where: { id }, data: { iconUrl: null } });
+    return { ok: true };
   }
 
   async reinstall(id: string, userId: string, isAdmin: boolean, role: string, data?: { software?: string; version?: string }) {
@@ -430,7 +551,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async sendCommand(id: string, command: string, userId: string, isAdmin: boolean, role: string) {
-    const s = await this.get(id, userId, isAdmin, role);
+    const s = await this.canDo(id, userId, role, 'console');
     const clean = (command ?? '').trim();
     if (!clean) throw new BadRequestException('Command is empty');
     if (clean.length > 1000) throw new BadRequestException('Command is too long');
@@ -456,16 +577,70 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     return { online: m ? Number(m[1]) : players.length, max: m ? Number(m[2]) : 0, players, raw: output };
   }
 
+  async playersOverview(id: string, userId: string, isAdmin: boolean, role: string) {
+    const s = await this.canDo(id, userId, role, 'console');
+    if (!s.containerId || s.state !== 'running') {
+      return { state: s.state, online: 0, max: this.propertyInt(s, 'maxPlayers'), players: [], whitelist: [], bans: [], ops: [] };
+    }
+    const run = async (cmd: string) => {
+      try { return String((await this.agent.commandServer(s.nodeId, id, cmd))?.output ?? ''); } catch { return ''; }
+    };
+    const readJson = async (path: string) => {
+      try {
+        const res: any = await this.agent.fileRead(s.nodeId, id, path);
+        const parsed = JSON.parse(String(res?.content ?? '[]'));
+        return Array.isArray(parsed) ? parsed : [];
+      } catch { return []; }
+    };
+    const [listOut, whiteOut, banOut, whitelistJson, bansJson, opsJson] = await Promise.all([
+      run('list'),
+      run('whitelist list'),
+      run('banlist'),
+      readJson('/whitelist.json'),
+      readJson('/banned-players.json'),
+      readJson('/ops.json'),
+    ]);
+    const m = listOut.match(/There are (\d+) of a max of (\d+) players online:?\s*(.*)/i);
+    const players = m && m[3] ? m[3].split(',').map((p) => p.trim()).filter(Boolean) : (m ? [] : []);
+    const parseNames = (out: string) => out
+      .replace(/^.*?(players|banned players):/i, '')
+      .split(/,\s*/)
+      .map((p) => p.trim())
+      .filter((p) => p && !/^There are/i.test(p));
+    const whitelist = whitelistJson.length ? whitelistJson.map((w: any) => w.name).filter(Boolean) : parseNames(whiteOut);
+    const bans = bansJson.length
+      ? bansJson.map((b: any) => ({ name: b.name, reason: b.reason || '', created: b.created || '' }))
+      : parseNames(banOut).map((name) => ({ name, reason: '', created: '' }));
+    const ops = opsJson.map((o: any) => o.name).filter(Boolean);
+    return {
+      state: s.state,
+      online: m ? Number(m[1]) : players.length,
+      max: m ? Number(m[2]) : this.propertyInt(s, 'maxPlayers'),
+      players,
+      whitelist,
+      bans,
+      ops,
+    };
+  }
+
+  private propertyInt(s: any, key: string): number {
+    const props = { ...DEFAULT_PROPERTIES, ...((s.settings as any)?.properties ?? {}) };
+    return Number((props as any)[key]) || 0;
+  }
+
   async playerAction(id: string, action: string, player: string | undefined, userId: string, isAdmin: boolean, role: string) {
-    const s = await this.get(id, userId, isAdmin, role);
+    const s = await this.canDo(id, userId, role, 'console');
     if (!s.containerId || s.state !== 'running') throw new BadRequestException('Server is not running');
     const allowed: Record<string, (p: string) => string> = {
       kick: (p) => `kick ${p}`,
       op: (p) => `op ${p}`,
       deop: (p) => `deop ${p}`,
       ban: (p) => `ban ${p}`,
+      unban: (p) => `pardon ${p}`,
       pardon: (p) => `pardon ${p}`,
       whitelist: (p) => `whitelist add ${p}`,
+      whitelist_add: (p) => `whitelist add ${p}`,
+      whitelist_remove: (p) => `whitelist remove ${p}`,
       say: (p) => `say ${p}`,
     };
     if (!allowed[action]) throw new BadRequestException('Unsupported player action');

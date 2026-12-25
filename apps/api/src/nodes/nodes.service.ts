@@ -20,7 +20,14 @@ export class NodesService {
   }
 
   async list(userId?: string, isAdmin?: boolean, filters: { location?: string; status?: string } = {}) {
-    const where: any = isAdmin ? {} : { servers: { some: { ownerId: userId } } };
+    const where: any = isAdmin
+      ? {}
+      : {
+          OR: [
+            { servers: { some: { ownerId: userId } } },
+            { status: 'online', maintenance: false, agentSecret: { not: null } },
+          ],
+        };
     const nodes = await prisma.node.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -63,7 +70,11 @@ export class NodesService {
         cpuCores: data.cpuCores ?? 0,
         memoryMb: data.memoryMb ?? 0,
         diskMb: data.diskMb ?? 0,
-        status: mode === 'outbound' ? 'pending' : 'offline',
+        diskType: data.diskType || 'nvme',
+        sftpAddress: data.sftpAddress || null,
+        sftpPort: data.sftpPort ?? 2022,
+        servicePort: data.servicePort ?? 8443,
+        status: 'pending',
       },
     });
     return this.shape(node);
@@ -72,7 +83,7 @@ export class NodesService {
   async update(id: string, input: any) {
     const node = await prisma.node.findUnique({ where: { id } });
     if (!node) throw new NotFoundException('Node not found');
-    const allowed = ['name', 'description', 'location', 'connectionMode', 'maintenance', 'publicAddress', 'privateAddress', 'agentVersion', 'cpuCores', 'memoryMb', 'diskMb'];
+    const allowed = ['name', 'description', 'location', 'connectionMode', 'maintenance', 'publicAddress', 'privateAddress', 'agentVersion', 'cpuCores', 'memoryMb', 'diskMb', 'diskType', 'sftpAddress', 'sftpPort', 'servicePort', 'tlsStatus'];
     const data: any = {};
     for (const k of allowed) if (input?.[k] !== undefined) data[k] = input[k];
     const updated = await prisma.node.update({ where: { id }, data });
@@ -101,13 +112,19 @@ export class NodesService {
     return this.shape(await prisma.node.update({ where: { id }, data: { status: fresh ? 'online' : 'offline' } }));
   }
 
-  async health(id: string, userId?: string, isAdmin?: boolean) {
+  async health(id: string, userId?: string, isAdmin?: boolean, minutes?: number) {
     const node = await this.get(id, userId, isAdmin);
-    const metrics = await prisma.nodeMetric.findMany({ where: { nodeId: id }, orderBy: { recordedAt: 'desc' }, take: 60 });
+    const range = minutes && minutes > 0 ? Math.min(minutes, 1440) : 0;
+    const metrics = await prisma.nodeMetric.findMany({
+      where: { nodeId: id, ...(range ? { recordedAt: { gte: new Date(Date.now() - range * 60000) } } : {}) },
+      orderBy: { recordedAt: 'desc' },
+      take: 720,
+    });
+    const mapMetric = (m: any) => ({ ...m, networkRx: Number(m.networkRx), networkTx: Number(m.networkTx) });
     return {
       node,
-      latestMetric: metrics[0] ?? null,
-      metrics: metrics.reverse().map((m) => ({ ...m, networkRx: Number(m.networkRx), networkTx: Number(m.networkTx) })),
+      latestMetric: metrics[0] ? mapMetric(metrics[0]) : null,
+      metrics: metrics.reverse().map(mapMetric),
     };
   }
 

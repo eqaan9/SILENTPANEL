@@ -1,9 +1,9 @@
-import { Controller, Get, Post, Delete, Body, Param, Req, UseGuards, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Req, UseGuards, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { prisma } from '../prisma';
 import { AuditService } from '../audit/audit.service';
 
-const VALID_PERMISSIONS = ['control', 'files', 'backups', 'network', 'settings', 'console'];
+const VALID_PERMISSIONS = ['control', 'power', 'files', 'backups', 'network', 'settings', 'console', 'subusers'];
 
 @Controller('servers/:id/subusers')
 @UseGuards(JwtAuthGuard)
@@ -33,7 +33,8 @@ export class SubusersController {
       ? await prisma.user.findUnique({ where: { id: body.userId } })
       : await prisma.user.findUnique({ where: { email: (body.email ?? '').toLowerCase() } });
     if (!target) throw new BadRequestException('User not found');
-    const perms = (body.permissions ?? ['control', 'console', 'files', 'backups']).filter((p) => VALID_PERMISSIONS.includes(p));
+    const perms = (body.permissions ?? ['power', 'console', 'files', 'backups']).filter((p) => VALID_PERMISSIONS.includes(p));
+    if (perms.length === 0) throw new BadRequestException('Choose at least one permission');
     const sub = await prisma.serverSubuser.upsert({
       where: { serverId_userId: { serverId: id, userId: target.id } },
       update: { permissions: perms },
@@ -41,6 +42,19 @@ export class SubusersController {
     });
     await this.audit.log({ userId: req.user.sub, action: 'server.subuser.add', resource: 'server', resourceId: id, metadata: { userId: target.id } }).catch(() => {});
     return sub;
+  }
+
+  @Patch(':userId')
+  async update(@Param('id') id: string, @Param('userId') userId: string, @Req() req: any, @Body() body: { permissions?: string[] }) {
+    await this.assertOwner(id, req.user);
+    const perms = (body.permissions ?? []).filter((p) => VALID_PERMISSIONS.includes(p));
+    if (perms.length === 0) throw new BadRequestException('Choose at least one permission');
+    const updated = await prisma.serverSubuser.update({
+      where: { serverId_userId: { serverId: id, userId } },
+      data: { permissions: perms },
+    });
+    await this.audit.log({ userId: req.user.sub, action: 'server.subuser.update', resource: 'server', resourceId: id, metadata: { userId } }).catch(() => {});
+    return updated;
   }
 
   @Delete(':userId')

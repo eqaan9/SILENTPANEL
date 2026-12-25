@@ -28,6 +28,7 @@ model User {
   apiKeys      ApiKey[]
   auditLogs    AuditLog[]
   themes       UserTheme[]
+  preferences  Json?
 
   @@index([email])
   @@index([username])
@@ -106,6 +107,11 @@ model Node {
   nodeMetrics   NodeMetric[]
   playitAgent   PlayitAgent?
   agentSecret   String?
+  diskType      String?
+  sftpAddress   String?
+  sftpPort      Int?
+  servicePort   Int?
+  tlsStatus     String?
 
   @@index([status])
 }
@@ -133,6 +139,16 @@ model NodeMetric {
   recordedAt DateTime @default(now())
 
   @@index([nodeId, recordedAt])
+}
+
+model Location {
+  id        String   @id @default(cuid())
+  shortCode String   @unique
+  name      String
+  region    String
+  latencyMs Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model Allocation {
@@ -471,6 +487,7 @@ model EnrollmentToken {
   expiresAt    DateTime
   usedAt       DateTime?
   usedByNodeId String?
+  nodeId       String?
   createdAt    DateTime @default(now())
 
   @@index([createdBy])

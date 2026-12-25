@@ -59,6 +59,14 @@ export class UpdateServerSettingsDto {
   iconUrl?: string;
 
   @IsOptional()
+  @IsString()
+  joinAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
   @IsInt()
   @Min(128)
   memoryMb?: number;
@@ -89,7 +97,7 @@ export class ServerCommandDto {
 
 export class ServerPlayersActionDto {
   @IsString()
-  action!: 'kick' | 'op' | 'deop' | 'ban' | 'pardon' | 'whitelist' | 'say';
+  action!: 'kick' | 'op' | 'deop' | 'ban' | 'unban' | 'pardon' | 'whitelist' | 'whitelist_add' | 'whitelist_remove' | 'say';
 
   @IsOptional()
   @IsString()

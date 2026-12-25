@@ -94,6 +94,55 @@ export class AuthService {
     return { user: { id: user.id, email: user.email, username: user.username, role: user.role.name }, ...session };
   }
 
+  async verifyAdmin(userId: string, email: string, password: string) {
+    const user = await prisma.user.findUnique({ where: { id: userId }, include: { role: true } });
+    if (!user || (user.role.name !== 'owner' && user.role.name !== 'administrator')) {
+      throw new ForbiddenException('Administrator access required');
+    }
+    if (user.email.toLowerCase() !== String(email ?? '').trim().toLowerCase()) {
+      throw new UnauthorizedException('Verification failed');
+    }
+    const ok = await bcrypt.compare(password ?? '', user.passwordHash);
+    if (!ok) throw new UnauthorizedException('Verification failed');
+    const adminToken = this.jwt.sign(
+      { sub: user.id, email: user.email, role: user.role.name, adminVerified: true },
+      { expiresIn: '15m' },
+    );
+    await this.audit.log({ userId: user.id, action: 'auth.admin_verified', resource: 'user', resourceId: user.id }).catch(() => {});
+    return { adminToken, expiresAt: new Date(Date.now() + 15 * 60 * 1000), user: { id: user.id, email: user.email, username: user.username, role: user.role.name } };
+  }
+
+  async updateProfile(userId: string, patch: { username?: string; email?: string }) {
+    const data: any = {};
+    if (patch.username !== undefined) {
+      const username = String(patch.username).trim();
+      if (username.length < 3 || username.length > 20) throw new BadRequestException('Username must be 3-20 characters');
+      const taken = await prisma.user.findFirst({ where: { username, NOT: { id: userId } } });
+      if (taken) throw new ConflictException('Username already exists');
+      data.username = username;
+    }
+    if (patch.email !== undefined) {
+      const email = String(patch.email).trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new BadRequestException('Invalid email');
+      const taken = await prisma.user.findFirst({ where: { email, NOT: { id: userId } } });
+      if (taken) throw new ConflictException('Email already exists');
+      data.email = email;
+    }
+    const updated = await prisma.user.update({ where: { id: userId }, data, include: { role: true } });
+    return { id: updated.id, email: updated.email, username: updated.username, role: updated.role.name };
+  }
+
+  async getPreferences(userId: string) {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { preferences: true } });
+    return (user?.preferences as Record<string, any>) ?? null;
+  }
+
+  async setPreferences(userId: string, prefs: Record<string, any>) {
+    const safe = prefs && typeof prefs === 'object' ? prefs : {};
+    const user = await prisma.user.update({ where: { id: userId }, data: { preferences: safe as any }, select: { preferences: true } });
+    return user.preferences;
+  }
+
   async me(userId: string) {
     const user = await prisma.user.findUnique({ where: { id: userId }, include: { role: { include: { permissions: true } } } });
     if (!user) throw new UnauthorizedException();

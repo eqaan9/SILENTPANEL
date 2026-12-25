@@ -8,18 +8,24 @@ export class EnrollmentService {
     const raw = crypto.randomBytes(32).toString('hex');
     const hash = crypto.createHash('sha256').update(raw).digest('hex');
     const minutes = Math.min(Math.max(Number(expiresInMinutes) || 60, 5), 1440);
+    let targetNodeId = nodeId || null;
+    if (targetNodeId) {
+      const node = await prisma.node.findUnique({ where: { id: targetNodeId } });
+      if (!node) throw new NotFoundException('Node not found');
+    }
     const rec = await prisma.enrollmentToken.create({
       data: {
         tokenHash: hash,
         createdBy,
         expiresAt: new Date(Date.now() + minutes * 60 * 1000),
+        nodeId: targetNodeId,
       },
     });
-    return { id: rec.id, token: raw, expiresAt: rec.expiresAt, nodeId };
+    return { id: rec.id, token: raw, expiresAt: rec.expiresAt, nodeId: targetNodeId };
   }
 
-  async complete(rawToken: string, info: { name: string; publicAddress: string; location?: string; agentVersion?: string }) {
-    if (!rawToken || !info?.publicAddress) throw new UnauthorizedException('Invalid enrollment request');
+  async complete(rawToken: string, info: { name: string; publicAddress?: string; location?: string; agentVersion?: string }) {
+    if (!rawToken) throw new UnauthorizedException('Invalid enrollment request');
     const hash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const rec = await prisma.enrollmentToken.findFirst({ where: { tokenHash: hash } });
     if (!rec) throw new UnauthorizedException('Invalid enrollment token');
@@ -27,17 +33,38 @@ export class EnrollmentService {
     if (rec.expiresAt < new Date()) throw new UnauthorizedException('Token expired');
 
     const secret = crypto.randomBytes(32).toString('hex');
-    const node = await prisma.node.create({
-      data: {
-        name: (info.name || 'Node').slice(0, 80),
-        publicAddress: info.publicAddress,
-        location: info.location,
-        agentVersion: info.agentVersion,
-        status: 'online',
-        lastHeartbeat: new Date(),
-        agentSecret: secret,
-      },
-    });
+    let node: any;
+    if (rec.nodeId) {
+      const existing = await prisma.node.findUnique({ where: { id: rec.nodeId } });
+      if (!existing) throw new UnauthorizedException('Enrollment node no longer exists');
+      const isDirect = existing.connectionMode === 'direct';
+      if (isDirect && !info?.publicAddress) throw new UnauthorizedException('Public address required for direct nodes');
+      node = await prisma.node.update({
+        where: { id: existing.id },
+        data: {
+          publicAddress: info.publicAddress || existing.publicAddress,
+          location: info.location || existing.location,
+          agentVersion: info.agentVersion,
+          status: 'online',
+          lastHeartbeat: new Date(),
+          agentSecret: secret,
+          tlsStatus: 'verified',
+        },
+      });
+    } else {
+      if (!info?.publicAddress) throw new UnauthorizedException('Invalid enrollment request');
+      node = await prisma.node.create({
+        data: {
+          name: (info.name || 'Node').slice(0, 80),
+          publicAddress: info.publicAddress,
+          location: info.location,
+          agentVersion: info.agentVersion,
+          status: 'online',
+          lastHeartbeat: new Date(),
+          agentSecret: secret,
+        },
+      });
+    }
 
     await prisma.enrollmentToken.update({
       where: { id: rec.id },
@@ -60,6 +87,7 @@ export class EnrollmentService {
         status: node.maintenance ? 'maintenance' : 'online',
         lastHeartbeat: new Date(),
         agentVersion: m.agentVersion ?? node.agentVersion,
+        tlsStatus: 'verified',
       },
     });
     await prisma.nodeMetric.create({

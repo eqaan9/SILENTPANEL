@@ -11,7 +11,10 @@ export class BackupsService {
   private async server(serverId: string, userId?: string, isAdmin?: boolean) {
     const s = await prisma.server.findUnique({ where: { id: serverId } });
     if (!s) throw new NotFoundException('Server not found');
-    if (!isAdmin && userId && s.ownerId !== userId) throw new ForbiddenException('Not allowed');
+    if (!isAdmin && userId && s.ownerId !== userId) {
+      const sub = await prisma.serverSubuser.findUnique({ where: { serverId_userId: { serverId, userId } } });
+      if (!sub || (!sub.permissions.includes('backups') && !sub.permissions.includes('*') && !sub.permissions.includes('control'))) throw new ForbiddenException('Not allowed');
+    }
     return s;
   }
 
@@ -75,6 +78,21 @@ export class BackupsService {
       return { restored: true, backupId: b.id };
     } catch (e: any) {
       throw new BadRequestException(e?.message || 'Restore failed');
+    }
+  }
+
+  async download(id: string, userId: string, isAdmin: boolean) {
+    const b = await this.get(id, userId, isAdmin);
+    const s = await this.server(b.serverId, userId, isAdmin);
+    if (b.status !== 'completed') throw new BadRequestException('Backup is not ready');
+    if (!s.containerId) throw new BadRequestException('Server container is not created yet');
+    const logical = b.location.replace(/^\/data/, '') || b.location;
+    try {
+      const buffer = await this.agent.fileDownload(s.nodeId, s.id, logical);
+      const filename = `${b.name}.tar.gz`;
+      return { buffer, filename };
+    } catch (e: any) {
+      throw new BadRequestException(e?.message || 'Could not download backup');
     }
   }
 

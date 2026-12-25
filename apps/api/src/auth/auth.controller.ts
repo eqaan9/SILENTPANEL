@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, Req, UseGuards, Delete, Param } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Body, Req, UseGuards, Delete, Param } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -56,6 +56,30 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   me(@Req() req: any) {
     return this.auth.me(req.user.sub);
+  }
+
+  @Patch('me')
+  @UseGuards(JwtAuthGuard)
+  updateProfile(@Req() req: any, @Body() body: { username?: string; email?: string }) {
+    return this.auth.updateProfile(req.user.sub, body ?? {});
+  }
+
+  @Post('verify-admin')
+  @UseGuards(JwtAuthGuard)
+  verifyAdmin(@Req() req: any, @Body() body: { email: string; password: string }) {
+    return this.auth.verifyAdmin(req.user.sub, body?.email, body?.password);
+  }
+
+  @Get('preferences')
+  @UseGuards(JwtAuthGuard)
+  preferences(@Req() req: any) {
+    return this.auth.getPreferences(req.user.sub);
+  }
+
+  @Patch('preferences')
+  @UseGuards(JwtAuthGuard)
+  updatePreferences(@Req() req: any, @Body() body: Record<string, any>) {
+    return this.auth.setPreferences(req.user.sub, body ?? {});
   }
 
   @Post('forgot-password')

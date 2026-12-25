@@ -21,11 +21,13 @@ import { AiModule } from './ai/ai.module';
 import { BillingModule } from './billing/billing.module';
 import { HealthController } from './health/health.controller';
 import { SettingsModule } from './settings/settings.module';
+import { LocationsModule } from './locations/locations.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     SettingsModule,
+    LocationsModule,
     AuthModule,
     NodesModule,
     ServersModule,

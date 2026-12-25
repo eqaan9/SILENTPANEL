@@ -1,22 +1,55 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:3101/api/v1';
+export const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+
+const TOKEN_KEY = 'sp_token';
+const ADMIN_TOKEN_KEY = 'sp_admin_token';
 
 export function getToken(): string | null {
-  return localStorage.getItem('sp_token');
+  return localStorage.getItem(TOKEN_KEY);
 }
 
 export function setToken(token: string | null) {
-  if (token) localStorage.setItem('sp_token', token);
-  else localStorage.removeItem('sp_token');
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
 }
 
-export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(init.headers as Record<string, string>),
-  };
+export function getAdminToken(): string | null {
+  return sessionStorage.getItem(ADMIN_TOKEN_KEY);
+}
+
+export function setAdminToken(token: string | null) {
+  if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
+  else sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+type RequestOptions = Omit<RequestInit, 'body'> & { body?: any; raw?: boolean };
+
+export async function api<T = any>(path: string, init: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
+  let body = init.body;
+  if (body !== undefined && !(body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(body);
+  }
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const adminToken = getAdminToken();
+  if (adminToken) headers['x-admin-token'] = adminToken;
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...init, body, headers });
+  } catch {
+    throw new ApiError('Cannot reach the SILENTPANEL API. Check that the API is running.', 0);
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     let message = text || `Request failed (${res.status})`;
@@ -26,58 +59,37 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
     } catch {
       // keep raw text
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
+  if (init.raw) return res as unknown as T;
   if (res.status === 204) return undefined as T;
-  return res.json();
+  const text = await res.text();
+  if (!text) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return text as unknown as T;
+  }
 }
 
-export const authApi = {
-  login: (email: string, password: string) => api<{ user: any; accessToken: string }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
-  register: (username: string, email: string, password: string) => api<{ user: any; accessToken: string }>('/auth/register', { method: 'POST', body: JSON.stringify({ username, email, password }) }),
-  me: () => api<any>('/auth/me'),
-};
-
-export const nodesApi = {
-  list: () => api<any[]>('/nodes'),
-  get: (id: string) => api<any>(`/nodes/${id}`),
-  create: (dto: any) => api<any>('/nodes', { method: 'POST', body: JSON.stringify(dto) }),
-  update: (id: string, dto: any) => api<any>(`/nodes/${id}`, { method: 'PATCH', body: JSON.stringify(dto) }),
-  remove: (id: string) => api<void>(`/nodes/${id}`, { method: 'DELETE' }),
-};
-
-export const allocationsApi = {
-  list: (params?: { nodeId?: string; serverId?: string; assigned?: boolean }) => {
-    const qs = new URLSearchParams();
-    if (params?.nodeId) qs.set('nodeId', params.nodeId);
-    if (params?.serverId) qs.set('serverId', params.serverId);
-    if (params?.assigned !== undefined) qs.set('assigned', String(params.assigned));
-    const q = qs.toString();
-    return api<any[]>(`/allocations${q ? '?' + q : ''}`);
-  },
-  create: (dto: any) => api<any>('/allocations', { method: 'POST', body: JSON.stringify(dto) }),
-  createRange: (dto: any) => api<any>('/allocations/range', { method: 'POST', body: JSON.stringify(dto) }),
-  assign: (id: string, serverId: string) => api<any>(`/allocations/${id}/assign`, { method: 'PATCH', body: JSON.stringify({ serverId }) }),
-  unassign: (id: string) => api<any>(`/allocations/${id}/unassign`, { method: 'PATCH' }),
-  remove: (id: string) => api<void>(`/allocations/${id}`, { method: 'DELETE' }),
-};
-
-export const serversApi = {
-  list: () => api<any[]>('/servers'),
-  get: (id: string) => api<any>(`/servers/${id}`),
-  create: (dto: any) => api<any>('/servers', { method: 'POST', body: JSON.stringify(dto) }),
-  remove: (id: string) => api<void>(`/servers/${id}`, { method: 'DELETE' }),
-  start: (id: string) => api<any>(`/servers/${id}/start`, { method: 'POST' }),
-  stop: (id: string) => api<any>(`/servers/${id}/stop`, { method: 'POST' }),
-  restart: (id: string) => api<any>(`/servers/${id}/restart`, { method: 'POST' }),
-  reinstall: (id: string, body?: { software?: string; version?: string }) => api<any>(`/servers/${id}/reinstall`, { method: 'POST', body: JSON.stringify(body || {}) }),
-  updateSettings: (id: string, body: any) => api<any>(`/servers/${id}/settings`, { method: 'PATCH', body: JSON.stringify(body) }),
-  marketplaceInstall: (serverId: string, body: { provider: string; projectId: string; type: 'plugin' | 'mod' | 'modpack'; gameVersion?: string; loader?: string }) => api<any>(`/servers/${serverId}/marketplace/install`, { method: 'POST', body: JSON.stringify(body) }),
-  kill: (id: string) => api<any>(`/servers/${id}/kill`, { method: 'POST' }),
-  command: (id: string, command: string) => api<any>(`/servers/${id}/command`, { method: 'POST', body: JSON.stringify({ command }) }),
-};
-
-export const aiApi = {
-  chat: (body: { message: string; serverId?: string; provider?: string; model?: string; baseUrl?: string; apiKey?: string }) =>
-    api<{ reply: string; provider: string; model: string }>('/ai/chat', { method: 'POST', body: JSON.stringify(body) }),
-};
+export async function downloadFile(path: string, fallbackName: string) {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const adminToken = getAdminToken();
+  if (adminToken) headers['x-admin-token'] = adminToken;
+  const res = await fetch(`${API_BASE}${path}`, { headers });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new ApiError(text || `Download failed (${res.status})`, res.status);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

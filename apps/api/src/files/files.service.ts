@@ -16,7 +16,10 @@ export class FilesService {
   private async server(serverId: string, userId?: string, isAdmin?: boolean) {
     const s = await prisma.server.findUnique({ where: { id: serverId } });
     if (!s) throw new NotFoundException('Server not found');
-    if (!isAdmin && userId && s.ownerId !== userId) throw new ForbiddenException('Not allowed');
+    if (!isAdmin && userId && s.ownerId !== userId) {
+      const sub = await prisma.serverSubuser.findUnique({ where: { serverId_userId: { serverId, userId } } });
+      if (!sub || (!sub.permissions.includes('files') && !sub.permissions.includes('*') && !sub.permissions.includes('control'))) throw new ForbiddenException('Not allowed');
+    }
     return s;
   }
 
