@@ -1,5 +1,6 @@
 import { Controller, Get, Post, Delete, Body, Req, Res, UseGuards } from '@nestjs/common';
 import { Response } from 'express';
+const jwt = require('jsonwebtoken');
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiService } from './ai.service';
 import { ChatDto } from './dto/chat.dto';
@@ -8,6 +9,15 @@ import { ChatDto } from './dto/chat.dto';
 @UseGuards(JwtAuthGuard)
 export class AiController {
   constructor(private readonly svc: AiService) {}
+
+  private elevated(req: any): boolean {
+    const token = req.headers?.['x-admin-token'];
+    if (!token || typeof token !== 'string') return false;
+    try {
+      const payload: any = jwt.verify(token, process.env.JWT_SECRET as string);
+      return Boolean(payload?.adminVerified && payload?.sub === req.user?.sub);
+    } catch { return false; }
+  }
 
   @Get('status')
   status() {
@@ -36,7 +46,7 @@ export class AiController {
       model: body.model,
       baseUrl: body.baseUrl,
       apiKey: body.apiKey,
-    });
+    }, this.elevated(req));
   }
 
   @Post('chat/stream')
@@ -47,12 +57,13 @@ export class AiController {
     const send = (data: any) => res.write(`data: ${JSON.stringify(data)}\n\n`);
     const admin = await this.svc.isAdminUser(req.user.sub);
     const safety = await this.svc.safetyMode(req.user.sub);
-    const canWrite = admin && safety === 'tools' && Boolean(body.serverId);
+    const elevated = this.elevated(req);
+    const canWrite = admin && elevated && safety === 'tools' && Boolean(body.serverId);
     if (canWrite) {
       try {
         const result = await this.svc.chat(body.message, body.serverId, req.user.sub, {
           provider: body.provider, model: body.model, baseUrl: body.baseUrl, apiKey: body.apiKey,
-        });
+        }, elevated);
         send({ text: result.reply });
         send({ done: true });
       } catch (e: any) {

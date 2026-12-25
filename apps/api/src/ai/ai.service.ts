@@ -241,14 +241,14 @@ export class AiService {
     return { reply: finalText, provider: cfg.provider, model: cfg.model };
   }
 
-  async chat(message: string, serverId?: string, userId?: string, override?: { provider?: string; model?: string; baseUrl?: string; apiKey?: string }): Promise<{ reply: string; provider: string; model: string }> {
+  async chat(message: string, serverId?: string, userId?: string, override?: { provider?: string; model?: string; baseUrl?: string; apiKey?: string }, elevated: boolean = false): Promise<{ reply: string; provider: string; model: string }> {
     if (!message?.trim()) throw new BadRequestException('Message required');
     if (message.length > 4000) throw new BadRequestException('Message is too long');
     const { cfg, key } = await this.resolveConfig(userId, override);
     const context = await this.contextFor(serverId, userId);
     const admin = userId ? await this.isAdminUser(userId) : false;
     const safety = userId ? await this.safetyMode(userId) : 'read-only';
-    const canWrite = Boolean(admin && safety === 'tools' && serverId);
+    const canWrite = Boolean(admin && elevated && safety === 'tools' && serverId);
     const system = [
       'You are the SILENTPANEL assistant for a Minecraft hosting panel.',
       'Give short, accurate, practical answers. Never claim an action was executed unless a tool result confirms it.',
