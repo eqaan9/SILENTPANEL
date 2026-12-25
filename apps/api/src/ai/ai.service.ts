@@ -5,12 +5,13 @@ import { encryptSecret } from '../integrations/integrations.service';
 import { prisma } from '../prisma';
 import { ServersService } from '../servers/servers.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
+import { TunnelsService } from '../tunnels/tunnels.service';
 
 type AiConfig = { provider: string; model: string; baseUrl: string };
 
 @Injectable()
 export class AiService {
-  constructor(private readonly settings: SettingsService, private readonly integrations: IntegrationsService, private readonly servers: ServersService, private readonly marketplace: MarketplaceService) {}
+  constructor(private readonly settings: SettingsService, private readonly integrations: IntegrationsService, private readonly servers: ServersService, private readonly marketplace: MarketplaceService, private readonly tunnels: TunnelsService) {}
 
   private async config(): Promise<AiConfig> {
     const stored = await this.settings.get<any>('ai', {});
@@ -160,6 +161,10 @@ export class AiService {
       { type: 'function', function: { name: 'uninstall_plugin', description: 'Uninstall an installed plugin or mod by record id', parameters: { type: 'object', properties: { recordId: { type: 'string' }, type: { type: 'string', enum: ['plugin', 'mod'] } }, required: ['recordId'] } } },
       { type: 'function', function: { name: 'player_action', description: 'Perform a player action: op, deop, kick, ban, pardon', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['op', 'deop', 'kick', 'ban', 'pardon'] }, player: { type: 'string' } }, required: ['action', 'player'] } } },
       { type: 'function', function: { name: 'send_command', description: 'Send a console command to the server', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } } },
+      { type: 'function', function: { name: 'update_server_settings', description: 'Update server settings: name, startup command, join address, description, java flags, auto restart, or game properties (motd, maxPlayers, difficulty, gamemode, viewDistance, onlineMode, pvp, hardcore, whitelist, simulationDistance, levelName, levelSeed, allowNether, spawnProtection)', parameters: { type: 'object', properties: { name: { type: 'string' }, startupCmd: { type: 'string' }, joinAddress: { type: 'string' }, description: { type: 'string' }, javaFlags: { type: 'string' }, autoRestart: { type: 'boolean' }, properties: { type: 'object' } }, required: [] } } },
+      { type: 'function', function: { name: 'get_network_info', description: 'Get server network info: join address, connection method (direct/playit), tunnels, agent status', parameters: { type: 'object', properties: {}, required: [] } } },
+      { type: 'function', function: { name: 'set_connection_method', description: 'Set server connection method to direct or playit', parameters: { type: 'object', properties: { method: { type: 'string', enum: ['direct', 'playit'] } }, required: ['method'] } } },
+      { type: 'function', function: { name: 'associate_playit_tunnel', description: 'Associate a Playit.gg tunnel with the server using its public hostname and port', parameters: { type: 'object', properties: { hostname: { type: 'string' }, port: { type: 'number' }, localPort: { type: 'number' }, edition: { type: 'string' }, protocol: { type: 'string' }, name: { type: 'string' } }, required: ['hostname', 'port'] } } },
     ];
   }
 
@@ -190,6 +195,35 @@ export class AiService {
         }
         case 'send_command': {
           const res = await this.servers.sendCommand(serverId, args.command, userId, isAdmin, role);
+          return JSON.stringify(res);
+        }
+        case 'update_server_settings': {
+          const data: any = {};
+          if (args.name !== undefined) data.name = args.name;
+          if (args.startupCmd !== undefined) data.startupCmd = args.startupCmd;
+          if (args.joinAddress !== undefined) data.joinAddress = args.joinAddress;
+          if (args.description !== undefined) data.description = args.description;
+          if (args.javaFlags !== undefined) data.javaFlags = args.javaFlags;
+          if (args.autoRestart !== undefined) data.autoRestart = args.autoRestart;
+          if (args.properties && typeof args.properties === 'object') data.properties = args.properties;
+          const res = await this.servers.updateSettings(serverId, data, userId, isAdmin, role);
+          return JSON.stringify(res);
+        }
+        case 'get_network_info': {
+          const res = await this.tunnels.network(serverId, userId, isAdmin);
+          return JSON.stringify(res);
+        }
+        case 'set_connection_method': {
+          const res = await this.tunnels.updateConnectionMethod(serverId, userId, isAdmin, String(args.method));
+          return JSON.stringify(res);
+        }
+        case 'associate_playit_tunnel': {
+          const dto: any = { hostname: args.hostname, port: args.port };
+          if (args.localPort !== undefined) dto.localPort = args.localPort;
+          if (args.edition !== undefined) dto.edition = args.edition;
+          if (args.protocol !== undefined) dto.protocol = args.protocol;
+          if (args.name !== undefined) dto.name = args.name;
+          const res = await this.tunnels.associate(serverId, userId, isAdmin, dto);
           return JSON.stringify(res);
         }
         default:

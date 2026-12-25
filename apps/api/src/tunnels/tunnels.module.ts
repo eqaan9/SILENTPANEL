@@ -8,5 +8,6 @@ import { AgentModule } from '../agent/agent.module';
   imports: [AgentModule],
   providers: [TunnelsService, PlayitService],
   controllers: [TunnelsController],
+  exports: [TunnelsService],
 })
 export class TunnelsModule {}

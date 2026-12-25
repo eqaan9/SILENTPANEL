@@ -5,9 +5,10 @@ import { SettingsModule } from '../settings/settings.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { ServersModule } from '../servers/servers.module';
 import { MarketplaceModule } from '../marketplace/marketplace.module';
+import { TunnelsModule } from '../tunnels/tunnels.module';
 
 @Module({
-  imports: [SettingsModule, IntegrationsModule, ServersModule, MarketplaceModule],
+  imports: [SettingsModule, IntegrationsModule, ServersModule, MarketplaceModule, TunnelsModule],
   controllers: [AiController],
   providers: [AiService],
 })
