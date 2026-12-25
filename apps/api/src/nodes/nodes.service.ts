@@ -129,7 +129,18 @@ export class NodesService {
   }
 
   async listAllocations(id: string, userId?: string, isAdmin?: boolean) {
-    await this.get(id, userId, isAdmin);
+    const node = await prisma.node.findUnique({
+      where: { id },
+      include: { servers: { select: { ownerId: true } } },
+    });
+    if (!node) throw new NotFoundException('Node not found');
+    if (!isAdmin && userId) {
+      const ownsServerOnNode = node.servers.some((server) => server.ownerId === userId);
+      const canDeployToNode = this.effectiveStatus(node) === 'online' && Boolean(node.agentSecret);
+      if (!ownsServerOnNode && !canDeployToNode) {
+        throw new ForbiddenException('Not allowed');
+      }
+    }
     return prisma.allocation.findMany({ where: { nodeId: id }, orderBy: [{ primary: 'desc' }, { port: 'asc' }] });
   }
 
