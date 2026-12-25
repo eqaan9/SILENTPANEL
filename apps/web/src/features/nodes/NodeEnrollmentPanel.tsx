@@ -156,7 +156,7 @@ export function NodeEnrollmentPanel({ node }: { node: Node }) {
             </div>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground">
               {location ? `${location.name}, ${location.country} · ` : ''}
-              Run the installer command on the node machine. The node comes online after its first heartbeat.
+              Run the installer command on the node machine. The node comes online as soon as enrollment completes.
             </p>
           </div>
         </div>
@@ -212,7 +212,7 @@ export function NodeEnrollmentPanel({ node }: { node: Node }) {
         <div>
           <p className="font-mono text-[9.5px] uppercase tracking-[0.1em]">Last heartbeat</p>
           <p className="mt-1 font-medium text-foreground">
-            {node.lastSeen && node.status !== 'pending' ? new Date(node.lastSeen).toLocaleString() : 'Waiting for first heartbeat'}
+            {node.lastSeen && node.status !== 'pending' ? new Date(node.lastSeen).toLocaleString() : 'Enrolling…'}
           </p>
         </div>
         <div>

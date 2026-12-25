@@ -25,12 +25,14 @@ export class NodeStatusNotifierService implements OnModuleInit, OnModuleDestroy 
     if (node.maintenance) return 'maintenance';
     if (node.status === 'pending') return 'pending';
     if (node.status === 'reconnecting') return 'reconnecting';
-    if (node.lastHeartbeat && Date.now() - new Date(node.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS) return 'online';
-    return node.status === 'error' ? 'error' : 'offline';
+    if (node.status === 'error') return 'error';
+    if (node.status === 'offline') return 'offline';
+    if (node.agentSecret && node.lastHeartbeat && Date.now() - new Date(node.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS) return 'online';
+    return 'offline';
   }
 
   private async check() {
-    const nodes = await prisma.node.findMany({ select: { id: true, name: true, status: true, maintenance: true, lastHeartbeat: true } });
+    const nodes = await prisma.node.findMany({ select: { id: true, name: true, status: true, maintenance: true, lastHeartbeat: true, agentSecret: true } });
     for (const node of nodes) {
       const status = this.effectiveStatus(node);
       const prev = this.last.get(node.id);

@@ -31,6 +31,7 @@ func enroll() error {
 		"token":         enrollmentToken,
 		"name":          os.Getenv("NODE_NAME"),
 		"publicAddress": os.Getenv("PUBLIC_ADDRESS"),
+		"hostname":      info.Hostname,
 		"location":      os.Getenv("NODE_LOCATION"),
 		"agentVersion":  agentVersion,
 	}
@@ -100,9 +101,18 @@ func main() {
 	}
 
 	if creds.NodeID == "" && enrollmentToken != "" {
-		if err := enroll(); err != nil {
-			log.Println("enrollment error:", err)
+		for attempt := 1; attempt <= 12; attempt++ {
+			if err := enroll(); err != nil {
+				log.Printf("enrollment attempt %d failed: %v", attempt, err)
+				time.Sleep(5 * time.Second)
+				continue
+			}
+			log.Println("enrollment succeeded")
+			break
 		}
+	}
+	if panelURL == "" || panelURL == "http://localhost:3001/api/v1" {
+		log.Println("warning: PANEL_URL is not set or points to localhost; set PANEL_PUBLIC_URL on the panel and re-run the installer")
 	}
 
 	go heartbeatLoop()

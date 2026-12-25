@@ -24,7 +24,7 @@ export class EnrollmentService {
     return { id: rec.id, token: raw, expiresAt: rec.expiresAt, nodeId: targetNodeId };
   }
 
-  async complete(rawToken: string, info: { name: string; publicAddress?: string; location?: string; agentVersion?: string }) {
+  async complete(rawToken: string, info: { name: string; publicAddress?: string; hostname?: string; location?: string; agentVersion?: string }) {
     if (!rawToken) throw new UnauthorizedException('Invalid enrollment request');
     const hash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const rec = await prisma.enrollmentToken.findFirst({ where: { tokenHash: hash } });
@@ -33,6 +33,12 @@ export class EnrollmentService {
     if (rec.expiresAt < new Date()) throw new UnauthorizedException('Token expired');
 
     const secret = crypto.randomBytes(32).toString('hex');
+    const reportedHostname = (info?.hostname || '').trim();
+    if (reportedHostname) {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,253}[a-zA-Z0-9]$/.test(reportedHostname) || reportedHostname.toLowerCase() === 'localhost') {
+        throw new UnauthorizedException('Invalid hostname');
+      }
+    }
     let node: any;
     if (rec.nodeId) {
       const existing = await prisma.node.findUnique({ where: { id: rec.nodeId } });
@@ -45,6 +51,7 @@ export class EnrollmentService {
         where: { id: existing.id },
         data: {
           privateAddress: usableAddress || existing.privateAddress,
+          hostname: reportedHostname || existing.hostname,
           location: info.location || existing.location,
           agentVersion: info.agentVersion,
           status: 'online',
@@ -59,6 +66,7 @@ export class EnrollmentService {
         data: {
           name: (info.name || 'Node').slice(0, 80),
           privateAddress: info.publicAddress,
+          hostname: reportedHostname || null,
           location: info.location,
           agentVersion: info.agentVersion,
           status: 'online',

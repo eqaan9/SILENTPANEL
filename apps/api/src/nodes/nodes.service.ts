@@ -10,8 +10,11 @@ export class NodesService {
     if (node.maintenance) return 'maintenance';
     if (node.status === 'pending') return 'pending';
     if (node.status === 'reconnecting') return 'reconnecting';
-    if (node.lastHeartbeat && Date.now() - new Date(node.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS) return 'online';
-    return node.status === 'error' ? 'error' : 'offline';
+    if (node.status === 'error') return 'error';
+    if (node.status === 'offline') return 'offline';
+    // Enrolled nodes are online while their heartbeat/probe is fresh.
+    if (node.agentSecret && node.lastHeartbeat && Date.now() - new Date(node.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS) return 'online';
+    return 'offline';
   }
 
   private shape(node: any) {
