@@ -1035,7 +1035,17 @@ export function ServerWizard({ open, onClose }: { open: boolean; onClose: () => 
       )}
     </Modal>
     <Modal open={allocManagerOpen} onClose={() => setAllocManagerOpen(false)} title={selectedNode ? `Allocations · ${selectedNode.name}` : 'Allocations'} size="xl">
-      {selectedNode ? <NodeAllocationsPanel nodeId={selectedNode.id} /> : null}
+      {selectedNode ? (
+        <NodeAllocationsPanel
+          nodeId={selectedNode.id}
+          onPickAllocation={(id) => {
+            setSelectedAllocationId(id)
+            setAllocationMode('manual')
+            setAllocManagerOpen(false)
+            void loadAvailableAllocations(selectedNode.id)
+          }}
+        />
+      ) : null}
     </Modal>
     </>
   )

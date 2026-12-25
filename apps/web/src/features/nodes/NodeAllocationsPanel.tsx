@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
+  Check,
+  Link2,
   Network,
   Pencil,
   Plus,
@@ -60,7 +62,7 @@ function supportedAddresses(node: any): string[] {
   return Array.from(new Set(out.filter(Boolean)))
 }
 
-export function NodeAllocationsPanel({ nodeId, returnTo }: { nodeId: string; returnTo?: string }) {
+export function NodeAllocationsPanel({ nodeId, returnTo, onPickAllocation }: { nodeId: string; returnTo?: string; onPickAllocation?: (allocationId: string) => void }) {
   const { data, refresh } = useData()
   const toast = useToast()
   const navigate = useNavigate()
@@ -75,8 +77,13 @@ export function NodeAllocationsPanel({ nodeId, returnTo }: { nodeId: string; ret
   const [deleteTarget, setDeleteTarget] = useState<AllocationRow | null>(null)
   const [saving, setSaving] = useState(false)
   const [addForm, setAddForm] = useState<AddFormState>(emptyAddForm(''))
+  const [assignTarget, setAssignTarget] = useState<AllocationRow | null>(null)
+  const [assignServerId, setAssignServerId] = useState('')
+  const [assignSaving, setAssignSaving] = useState(false)
 
   const addresses = useMemo(() => (node ? supportedAddresses(node) : ['0.0.0.0']), [node])
+
+  const serversOnNode = useMemo(() => (data.servers ?? []).filter((s: any) => s.nodeId === nodeId), [data.servers, nodeId])
 
   const loadAllocations = async () => {
     if (!nodeId) return
@@ -100,6 +107,11 @@ export function NodeAllocationsPanel({ nodeId, returnTo }: { nodeId: string; ret
     if (!addOpen) return
     setAddForm(emptyAddForm(addresses[0] ?? '0.0.0.0'))
   }, [addOpen, addresses])
+
+  useEffect(() => {
+    if (!assignTarget) return
+    setAssignServerId(serversOnNode[0]?.id ?? '')
+  }, [assignTarget, serversOnNode])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -218,6 +230,24 @@ export function NodeAllocationsPanel({ nodeId, returnTo }: { nodeId: string; ret
     }
   }
 
+  const handleAssign = async () => {
+    if (!assignTarget || !assignServerId || assignSaving) return
+    setAssignSaving(true)
+    try {
+      await api(`/allocations/${assignTarget.id}/assign`, { method: 'PATCH', body: { serverId: assignServerId } })
+      const server = serversOnNode.find((s: any) => s.id === assignServerId)
+      toast.success('Allocation assigned', `${assignTarget.ip}:${assignTarget.port} is now used by ${server?.name ?? 'the server'}.`)
+      setAssignTarget(null)
+      setAssignServerId('')
+      await loadAllocations()
+      await refresh()
+    } catch (cause) {
+      toast.error('Could not assign allocation', cause instanceof Error ? cause.message : 'Please try again.')
+    } finally {
+      setAssignSaving(false)
+    }
+  }
+
   if (!node) {
     return <EmptyState icon={<Network />} title="Node not found" description="The selected node could not be loaded." />
   }
@@ -323,6 +353,26 @@ export function NodeAllocationsPanel({ nodeId, returnTo }: { nodeId: string; ret
                           <div className="flex items-center justify-end gap-1.5">
                             {!row.assigned ? (
                               <>
+                                {onPickAllocation ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onPickAllocation(row.id)}
+                                    className={buttonClasses({ variant: 'ghost', size: 'sm' })}
+                                    aria-label={`Use ${row.ip}:${row.port} for this server`}
+                                    title="Use for this server"
+                                  >
+                                    <Check className="size-3.5" aria-hidden="true" />
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => setAssignTarget(row)}
+                                  className={buttonClasses({ variant: 'ghost', size: 'sm' })}
+                                  aria-label={`Assign ${row.ip}:${row.port}`}
+                                  title="Assign to a server"
+                                >
+                                  <Link2 className="size-3.5" aria-hidden="true" />
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => setEditTarget({ ...row })}
@@ -437,6 +487,46 @@ export function NodeAllocationsPanel({ nodeId, returnTo }: { nodeId: string; ret
           </Button>
           <Button variant="primary" loading={saving} onClick={() => void handleEdit()}>
             Save
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal open={Boolean(assignTarget)} onClose={() => (!assignSaving ? setAssignTarget(null) : undefined)} title="Assign allocation" description="Assign this unused allocation to a server on the same node." size="md">
+        {assignTarget ? (
+          <div className="space-y-4">
+            <p className="text-xs text-muted-foreground">
+              {assignTarget.ip}:{assignTarget.port}
+            </p>
+            <Field label="Server" hint="Only servers on this node can use this allocation.">
+              <Select
+                value={assignServerId}
+                onChange={(e) => setAssignServerId(e.target.value)}
+                disabled={assignSaving || serversOnNode.length === 0}
+              >
+                {serversOnNode.length === 0 ? (
+                  <option value="">No servers on this node</option>
+                ) : (
+                  serversOnNode.map((s: any) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))
+                )}
+              </Select>
+            </Field>
+            {serversOnNode.length === 0 ? (
+              <p className="text-[11.5px] text-muted-foreground">
+                Create a server on this node first, then assign the allocation to it.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setAssignTarget(null)} disabled={assignSaving}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={assignSaving} onClick={() => void handleAssign()} disabled={assignSaving || !assignServerId || serversOnNode.length === 0}>
+            Assign
           </Button>
         </div>
       </Modal>
