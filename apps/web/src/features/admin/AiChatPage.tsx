@@ -1,0 +1,88 @@
+import { useState, useRef, type FormEvent } from 'react'
+import { useData } from '@/store/DataProvider'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { useToast } from '@/store/ToastProvider'
+
+export function AiChatPage() {
+  const { api } = useData()
+  const toast = useToast()
+  const [messages, setMessages] = useState<{ role: string; text: string }[]>([])
+  const [input, setInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const abortRef = useRef<AbortController | null>(null)
+
+  const send = async (e: FormEvent) => {
+    e.preventDefault()
+    const msg = input.trim()
+    if (!msg || busy) return
+    setInput('')
+    setMessages((m) => [...m, { role: 'user', text: msg }, { role: 'assistant', text: '' }])
+    setBusy(true)
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    try {
+      const token = localStorage.getItem('sp_token')
+      const res = await fetch('/api/v1/ai/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ message: msg }),
+        signal: ctrl.signal,
+      })
+      if (!res.ok || !res.body) throw new Error('Stream failed')
+      const reader = res.body.getReader()
+      const dec = new TextDecoder()
+      let buf = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += dec.decode(value, { stream: true })
+        const lines = buf.split('\n')
+        buf = lines.pop() ?? ''
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue
+          try {
+            const json = JSON.parse(line.slice(5).trim())
+            if (json.error) throw new Error(json.error)
+            if (json.text) {
+              setMessages((m) => {
+                const copy = [...m]
+                const last = copy[copy.length - 1]
+                if (last && last.role === 'assistant') last.text += json.text
+                return copy
+              })
+            }
+          } catch (err) {
+            if (err instanceof Error && err.message !== 'Stream failed') {
+              // ignore parse errors
+            }
+          }
+        }
+      }
+    } catch (cause) {
+      if ((cause as any)?.name !== 'AbortError') {
+        toast.error('AI error', cause instanceof Error ? cause.message : 'Failed')
+      }
+    } finally {
+      setBusy(false)
+      abortRef.current = null
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-semibold">AI assistant</h1>
+      <div className="panel p-4 space-y-3 max-h-[60vh] overflow-y-auto">
+        {messages.map((m, i) => (
+          <div key={i} className={m.role === 'user' ? 'text-right' : 'text-left'}>
+            <span className="inline-block rounded-lg bg-secondary px-3 py-2 text-sm">{m.text || (m.role === 'assistant' && busy ? '…' : '')}</span>
+          </div>
+        ))}
+      </div>
+      <form onSubmit={send} className="flex gap-2">
+        <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask the panel assistant…" disabled={busy} />
+        <Button type="submit" disabled={busy || !input.trim()}>Send</Button>
+      </form>
+    </div>
+  )
+}
