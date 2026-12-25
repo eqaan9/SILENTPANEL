@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { prisma } from '../prisma';
 
-const HEARTBEAT_TIMEOUT_MS = 120000;
+const HEARTBEAT_TIMEOUT_MS = 60000;
 
 @Injectable()
 export class NodesService {

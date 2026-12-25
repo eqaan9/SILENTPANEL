@@ -21,22 +21,32 @@ export class AgentClientService {
     const secret = node.agentSecret;
     if (!secret) throw new Error('Node not enrolled');
     const base = node.privateAddress || node.publicAddress;
+    if (!base) throw new Error('Node has no reachable address');
     const url = `http://${base}:8443${path}`;
     const timestamp = Date.now().toString();
     const nonce = crypto.randomBytes(16).toString('hex');
     const bodyStr = body !== undefined && method !== 'GET' && method !== 'DELETE' ? JSON.stringify(body) : (body === undefined ? '' : JSON.stringify(body));
     const signature = this.sign(secret, method, path, timestamp, nonce, bodyStr);
-    return fetch(url, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Node-Id': nodeId,
-        'X-Timestamp': timestamp,
-        'X-Nonce': nonce,
-        'X-Signature': signature,
-      },
-      body: method === 'GET' ? undefined : (bodyStr || undefined),
-    });
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Node-Id': nodeId,
+          'X-Timestamp': timestamp,
+          'X-Nonce': nonce,
+          'X-Signature': signature,
+        },
+        body: method === 'GET' ? undefined : (bodyStr || undefined),
+      });
+      if (!res.ok && res.status >= 500) {
+        await prisma.node.update({ where: { id: nodeId }, data: { status: 'offline', lastHeartbeat: node.lastHeartbeat } }).catch(() => {});
+      }
+      return res;
+    } catch (err) {
+      await prisma.node.update({ where: { id: nodeId }, data: { status: 'offline' } }).catch(() => {});
+      throw err;
+    }
   }
 
   async request(nodeId: string, method: string, path: string, body?: any) {
