@@ -2,6 +2,18 @@ import { Injectable, UnauthorizedException, NotFoundException } from '@nestjs/co
 import { prisma } from '../prisma';
 import * as crypto from 'crypto';
 
+const HEARTBEAT_TIMEOUT_MS = 120000;
+
+function effectiveStatus(node: any): string {
+  if (node.maintenance) return 'maintenance';
+  if (node.status === 'pending') return 'pending';
+  if (node.status === 'reconnecting') return 'reconnecting';
+  if (node.status === 'error') return 'error';
+  if (node.status === 'offline') return 'offline';
+  if (node.agentSecret && node.lastHeartbeat && Date.now() - new Date(node.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS) return 'online';
+  return 'offline';
+}
+
 @Injectable()
 export class EnrollmentService {
   async createToken(createdBy: string, expiresInMinutes = 60, nodeId?: string) {
@@ -82,6 +94,26 @@ export class EnrollmentService {
     });
 
     return { nodeId: node.id, agentSecret: secret };
+  }
+
+  async summary() {
+    const nodes = await prisma.node.findMany({ select: { status: true, maintenance: true, agentSecret: true, lastHeartbeat: true } });
+    const counts = { total: nodes.length, online: 0, offline: 0, pending: 0, reconnecting: 0, maintenance: 0 };
+    for (const n of nodes) {
+      const s = effectiveStatus(n);
+      if (s === 'online') counts.online++;
+      else if (s === 'offline') counts.offline++;
+      else if (s === 'pending') counts.pending++;
+      else if (s === 'reconnecting') counts.reconnecting++;
+      else if (s === 'maintenance') counts.maintenance++;
+    }
+    return counts;
+  }
+
+  async nodeStatus(nodeId: string) {
+    const node = await prisma.node.findUnique({ where: { id: nodeId }, select: { id: true, name: true, status: true, maintenance: true, agentSecret: true, lastHeartbeat: true } });
+    if (!node) throw new NotFoundException('Node not found');
+    return { id: node.id, name: node.name, status: effectiveStatus(node) };
   }
 
   async heartbeat(nodeId: string, secret: string, data: any) {

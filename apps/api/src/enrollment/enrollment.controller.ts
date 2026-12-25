@@ -18,6 +18,16 @@ export class EnrollmentController {
     return this.svc.complete(body.token, body);
   }
 
+  @Get('summary')
+  summary() {
+    return this.svc.summary();
+  }
+
+  @Get('nodes/:nodeId/status')
+  nodeStatus(@Param('nodeId') nodeId: string) {
+    return this.svc.nodeStatus(nodeId);
+  }
+
   @Post('heartbeat/:nodeId')
   heartbeat(@Param('nodeId') nodeId: string, @Body() body: any) {
     return this.svc.heartbeat(nodeId, body.secret, body.metrics ?? body);

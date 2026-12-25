@@ -94,6 +94,92 @@ for release in data:
   ok "Installed $(go version)"
 }
 
+panel_node_summary() {
+  # panel_node_summary <panel_url>
+  curl -fsS "${1}/enrollment/summary" 2>/dev/null || true
+}
+
+panel_login() {
+  # panel_login <panel_url> <email> <password> -> prints accessToken on stdout, returns 0 on success
+  local panel_url="$1" email="$2" password="$3"
+  local resp
+  resp="$(curl -fsS -X POST "${panel_url}/auth/login" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"${email}\",\"password\":\"${password}\"}" 2>/dev/null)" || return 1
+  printf '%s' "$resp" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("accessToken","").strip())' 2>/dev/null
+}
+
+verify_admin_token() {
+  # verify_admin_token <panel_url> <access_token> <email> <password> -> prints adminToken
+  local panel_url="$1" access_token="$2" email="$3" password="$4"
+  local resp
+  resp="$(curl -fsS -X POST "${panel_url}/auth/verify-admin" \
+    -H "Authorization: Bearer ${access_token}" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"${email}\",\"password\":\"${password}\"}" 2>/dev/null)" || return 1
+  printf '%s' "$resp" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("adminToken","").strip())' 2>/dev/null
+}
+
+manage_panel_nodes() {
+  local panel_url="$1"
+  local email="${ADMIN_EMAIL:-}" password="${ADMIN_PASSWORD:-}"
+  if [ -z "$email" ] && can_prompt; then
+    email="$(ask "Admin email for ${panel_url}" "")"
+  fi
+  if [ -z "$password" ] && can_prompt; then
+    password="$(ask_secret "Admin password (hidden)")"
+  fi
+  [ -n "$email" ] && [ -n "$password" ] || { warn "Admin credentials are required to manage nodes."; return 0; }
+
+  local access_token admin_token
+  access_token="$(panel_login "$panel_url" "$email" "$password")"
+  if [ -z "$access_token" ]; then
+    err "Login failed. Check admin email/password."
+    return 0
+  fi
+  admin_token="$(verify_admin_token "$panel_url" "$access_token" "$email" "$password")"
+  if [ -z "$admin_token" ]; then
+    err "Admin verification failed."
+    return 0
+  fi
+
+  while true; do
+    local nodes_json
+    nodes_json="$(curl -fsS "${panel_url}/nodes" -H "Authorization: Bearer ${access_token}" -H "x-admin-token: ${admin_token}" 2>/dev/null)" || { err "Could not fetch nodes."; return 0; }
+    echo ""
+    python3 - "$nodes_json" <<'PY'
+import json, sys
+try:
+    nodes = json.loads(sys.argv[1])
+except Exception:
+    print("Could not parse node list.")
+    sys.exit(0)
+if not nodes:
+    print("No nodes found.")
+    sys.exit(0)
+print("  #   Status      Name")
+for i, n in enumerate(nodes, 1):
+    print(f"  {i:<3} {str(n.get('status','?')):<10} {n.get('name','?')}")
+PY
+    echo ""
+    local choice
+    if ! can_prompt; then break; fi
+    read -r -p "Enter node number to delete (0 to cancel): " choice || break
+    [ "$choice" = "0" ] || [ -z "$choice" ] && break
+    local node_id node_name
+    node_id="$(python3 -c 'import json,sys; nodes=json.loads(sys.argv[1]); i=int(sys.argv[2])-1; print(nodes[i]["id"] if 0<=i<len(nodes) else "")' "$nodes_json" "$choice" 2>/dev/null)"
+    node_name="$(python3 -c 'import json,sys; nodes=json.loads(sys.argv[1]); i=int(sys.argv[2])-1; print(nodes[i].get("name","") if 0<=i<len(nodes) else "")' "$nodes_json" "$choice" 2>/dev/null)"
+    [ -n "$node_id" ] || { warn "Invalid selection."; continue; }
+    if ! confirm "Delete node '${node_name}'?"; then continue; fi
+    local del_resp del_code
+    del_code="$(curl -s -o /tmp/sp_del.out -w '%{http_code}' -X DELETE "${panel_url}/nodes/${node_id}" -H "Authorization: Bearer ${access_token}" -H "x-admin-token: ${admin_token}" 2>/dev/null)"
+    if [ "$del_code" = "200" ] || [ "$del_code" = "204" ]; then
+      ok "Node '${node_name}' deleted."
+    else
+      err "Delete failed (HTTP ${del_code}): $(cat /tmp/sp_del.out 2>/dev/null)"
+    fi
+  done
+  rm -f /tmp/sp_del.out
+}
+
 normalize_panel_url() {
   local url="$1"
   url="${url%/}"
@@ -145,6 +231,35 @@ run_node() {
   fi
   panel_url="$(normalize_panel_url "$panel_url")"
   validate_url "$panel_url" || die "PANEL_URL must start with http:// or https://"
+
+  # Preflight: panel API must be reachable.
+  if curl -fsS "${panel_url}/health" >/dev/null 2>&1; then
+    ok "Panel API is reachable"
+  else
+    warn "Panel API did not respond to health check at ${panel_url}/health"
+  fi
+
+  # Show existing node counts.
+  local _summary
+  _summary="$(panel_node_summary "$panel_url")"
+  if [ -n "$_summary" ]; then
+    info "Existing nodes on panel:"
+    python3 - "$_summary" <<'PY'
+import json, sys
+try:
+    d = json.loads(sys.argv[1])
+    print(f"  Total: {d.get('total',0)}  Online: {d.get('online',0)}  Offline: {d.get('offline',0)}  Pending: {d.get('pending',0)}")
+except Exception:
+    pass
+PY
+  fi
+
+  if can_prompt; then
+    if confirm "Manage existing nodes (view/delete) before install?"; then
+      manage_panel_nodes "$panel_url"
+    fi
+  fi
+
   if [ -z "$enrollment_token" ]; then
     info "Enrollment token: generate it in the panel under Nodes -> Generate enrollment token."
     enrollment_token="$(ask_secret "Enrollment token (hidden)")"
@@ -256,6 +371,25 @@ EOF
     return 1
   fi
 
+  # Verify the node shows up in the panel and report its status.
+  local _node_id
+  _node_id="$(python3 -c 'import json; print(json.load(open("/var/lib/silentpanel-agent/agent.json")).get("nodeId",""))' 2>/dev/null || true)"
+  if [ -n "$_node_id" ]; then
+    info "Verifying node status on panel (node ${_node_id})"
+    local _st="unknown"
+    for i in $(seq 1 20); do
+      _st="$(curl -fsS "${panel_url}/enrollment/nodes/${_node_id}/status" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status","unknown"))' 2>/dev/null || echo unknown)"
+      echo "  attempt ${i}: ${_st}"
+      if [ "$_st" = "online" ]; then break; fi
+      sleep 2
+    done
+    if [ "$_st" = "online" ]; then
+      ok "Node is online in the panel"
+    else
+      warn "Node is not online yet (status: ${_st}). It may take a moment or check panel URL/network."
+    fi
+  fi
+
   section "Node installation complete"
   ok "silentagent is running and enrolled"
   if ! systemctl is-active --quiet silentagent; then
@@ -270,5 +404,5 @@ EOF
     echo "  Agent endpoint : outbound enrollment and heartbeats only; open inbound port 8443 for remote server management"
   fi
   echo "  Node ID        : $(python3 -c 'import json; print(json.load(open("/var/lib/silentpanel-agent/agent.json")).get("nodeId",""))' 2>/dev/null || echo unknown)"
-  info "The node appears online in the panel after the next heartbeat (about 30 seconds)."
+  info "The node should now appear online in the panel. If it shows offline, check panel URL and network."
 }
