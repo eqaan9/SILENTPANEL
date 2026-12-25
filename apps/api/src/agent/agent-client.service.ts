@@ -27,8 +27,10 @@ export class AgentClientService {
     const nonce = crypto.randomBytes(16).toString('hex');
     const bodyStr = body !== undefined && method !== 'GET' && method !== 'DELETE' ? JSON.stringify(body) : (body === undefined ? '' : JSON.stringify(body));
     const signature = this.sign(secret, method, path, timestamp, nonce, bodyStr);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
     try {
-      const res = await fetch(url, {
+      return await fetch(url, {
         method,
         headers: {
           'Content-Type': 'application/json',
@@ -38,14 +40,12 @@ export class AgentClientService {
           'X-Signature': signature,
         },
         body: method === 'GET' ? undefined : (bodyStr || undefined),
+        signal: controller.signal,
       });
-      if (!res.ok && res.status >= 500) {
-        await prisma.node.update({ where: { id: nodeId }, data: { status: 'offline', lastHeartbeat: node.lastHeartbeat } }).catch(() => {});
-      }
-      return res;
     } catch (err) {
-      await prisma.node.update({ where: { id: nodeId }, data: { status: 'offline' } }).catch(() => {});
       throw err;
+    } finally {
+      clearTimeout(timer);
     }
   }
 

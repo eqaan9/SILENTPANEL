@@ -958,7 +958,7 @@ function AiByokCard() {
     let cancelled = false
     ;(async () => {
       try {
-        const c: any = await (api as any).aiConfig?.() ?? await fetch('/api/v1/ai/config', { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }).then((r) => r.json())
+        const c: any = await api<any>('/ai/config')
         if (cancelled) return
         setConfigured(Boolean(c?.configured))
         if (c?.provider) setProvider(c.provider)
@@ -974,11 +974,7 @@ function AiByokCard() {
     setSaving(true)
     setError(undefined)
     try {
-      await fetch('/api/v1/ai/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
-        body: JSON.stringify({ provider, model, baseUrl, apiKey, safetyMode }),
-      })
+      await api('/ai/config', { method: 'POST', body: { provider, model, baseUrl, apiKey, safetyMode } })
       setConfigured(true)
       setApiKey('')
       toast.success('AI settings saved', 'Your API key is stored encrypted.')
@@ -992,7 +988,7 @@ function AiByokCard() {
   const handleRemove = async () => {
     setSaving(true)
     try {
-      await fetch('/api/v1/ai/config', { method: 'DELETE', headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } })
+      await api('/ai/config', { method: 'DELETE' })
       setConfigured(false)
       setApiKey('')
       toast.success('AI key removed', 'The panel will fall back to server env keys.')
@@ -1048,6 +1044,7 @@ function AiByokCard() {
 /* ----------------------------------------------------------- Cloudflare DNS */
 
 function CloudflareDnsCard() {
+  const { api } = useData()
   const toast = useToast()
   const [hostname, setHostname] = useState('')
   const [type, setType] = useState('A')
@@ -1062,14 +1059,7 @@ function CloudflareDnsCard() {
     setError(undefined)
     setResult(null)
     try {
-      const token = localStorage.getItem('token')
-      const res = await fetch('/api/v1/integrations/cloudflare/dns/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ hostname, type, content, proxied }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data?.message || 'Sync failed')
+      const data: any = await api('/integrations/cloudflare/dns/sync', { method: 'POST', body: { hostname, type, content, proxied } })
       setResult(data)
       toast.success('DNS synced', 'Cloudflare record created or reused.')
     } catch (cause) {

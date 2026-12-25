@@ -2,7 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { prisma } from '../prisma';
 import { AuditService } from '../audit/audit.service';
 
-const HEARTBEAT_TIMEOUT_MS = 60000;
+const HEARTBEAT_TIMEOUT_MS = 120000;
 
 @Injectable()
 export class NodeStatusNotifierService implements OnModuleInit, OnModuleDestroy {
