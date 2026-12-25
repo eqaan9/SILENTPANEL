@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Req, BadRequestException } from '@nestjs/common';
 import { EnrollmentService } from '../enrollment/enrollment.service';
 import { NodesService } from './nodes.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -43,7 +43,18 @@ export class NodesController {
     const token = await this.enrollment.createToken(req.user.sub, minutes, id);
     const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'http';
     const host = req.headers['x-forwarded-host'] || req.headers.host;
-    const apiBase = process.env.PANEL_PUBLIC_URL || `${proto}://${host}/api/v1`;
+    const rawPublicUrl = process.env.PANEL_PUBLIC_URL?.trim();
+    let apiBase = `${proto}://${host}/api/v1`;
+    if (rawPublicUrl) {
+      try {
+        const u = new URL(rawPublicUrl);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('bad protocol');
+        apiBase = rawPublicUrl.replace(/\/$/, '');
+        if (!apiBase.endsWith('/api/v1')) apiBase = `${apiBase}/api/v1`;
+      } catch {
+        throw new BadRequestException('PANEL_PUBLIC_URL is not a valid http(s) URL');
+      }
+    }
     const installer = process.env.INSTALLER_URL || 'https://raw.githubusercontent.com/eqaan9/SILENTPANEL/main/install.sh';
     const address = node.connectionMode === 'direct' ? (node.publicAddress || '') : (node.publicAddress || '');
     const envParts = [
