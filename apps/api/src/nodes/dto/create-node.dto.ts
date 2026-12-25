@@ -22,6 +22,10 @@ export class CreateNodeDto {
 
   @IsOptional()
   @IsString()
+  hostname?: string;
+
+  @IsOptional()
+  @IsString()
   privateAddress?: string;
 
   @IsOptional()
@@ -73,6 +77,10 @@ export class UpdateNodeDto {
   @IsOptional()
   @IsString()
   publicAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  hostname?: string;
 
   @IsOptional()
   @IsString()
