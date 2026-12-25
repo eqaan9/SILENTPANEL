@@ -10,6 +10,7 @@ export function AiChatPage() {
   const [messages, setMessages] = useState<{ role: string; text: string }[]>([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   const send = async (e: FormEvent) => {
@@ -17,6 +18,7 @@ export function AiChatPage() {
     const msg = input.trim()
     if (!msg || busy) return
     setInput('')
+    setError(null)
     setMessages((m) => [...m, { role: 'user', text: msg }, { role: 'assistant', text: '' }])
     setBusy(true)
     const ctrl = new AbortController()
@@ -60,8 +62,17 @@ export function AiChatPage() {
         }
       }
     } catch (cause) {
-      if ((cause as any)?.name !== 'AbortError') {
-        toast.error('AI error', cause instanceof Error ? cause.message : 'Failed')
+      if ((cause as any)?.name === 'AbortError') {
+        setMessages((m) => {
+          const copy = [...m]
+          const last = copy[copy.length - 1]
+          if (last && last.role === 'assistant' && !last.text) last.text = '(stopped)'
+          return copy
+        })
+      } else {
+        const message = cause instanceof Error ? cause.message : 'Failed'
+        setError(message)
+        toast.error('AI error', message)
       }
     } finally {
       setBusy(false)
@@ -79,9 +90,13 @@ export function AiChatPage() {
           </div>
         ))}
       </div>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
       <form onSubmit={send} className="flex gap-2">
         <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask the panel assistant…" disabled={busy} />
         <Button type="submit" disabled={busy || !input.trim()}>Send</Button>
+        {busy ? (
+          <Button type="button" variant="secondary" onClick={() => abortRef.current?.abort()}>Stop</Button>
+        ) : null}
       </form>
     </div>
   )
