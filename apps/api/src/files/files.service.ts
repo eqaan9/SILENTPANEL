@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, ConflictException } from '@nestjs/common';
 import { prisma } from '../prisma';
 import { AgentClientService } from '../agent/agent-client.service';
 
@@ -47,8 +47,48 @@ export class FilesService {
     const s = await this.server(serverId, userId, isAdmin);
     const p = sanitize(path);
     if (p === '/') throw new BadRequestException('invalid path');
-    if (buffer.length > 10 * 1024 * 1024) throw new BadRequestException('file too large');
+    if (buffer.length > 100 * 1024 * 1024) throw new BadRequestException('file too large (max 100 MB per request)');
     return this.agent.fileWrite(s.nodeId, serverId, p, '', buffer.toString('base64'));
+  }
+
+  private uploadTempDir(uploadId: string) {
+    return `/.silentpanel-uploads/${uploadId}`;
+  }
+
+  async uploadChunk(serverId: string, targetPath: string, chunk: Buffer, uploadId: string, index: number, userId?: string, isAdmin?: boolean) {
+    const s = await this.server(serverId, userId, isAdmin);
+    if (!uploadId || !/^[a-zA-Z0-9_-]{6,64}$/.test(uploadId)) throw new BadRequestException('invalid upload id');
+    if (!Number.isInteger(index) || index < 0) throw new BadRequestException('invalid chunk index');
+    const partPath = `${this.uploadTempDir(uploadId)}/${index}.part`;
+    return this.agent.fileAppend(s.nodeId, serverId, partPath, chunk.toString('base64'));
+  }
+
+  async completeUpload(serverId: string, targetPath: string, uploadId: string, userId?: string, isAdmin?: boolean, overwrite = false) {
+    const s = await this.server(serverId, userId, isAdmin);
+    const p = sanitize(targetPath);
+    if (p === '/') throw new BadRequestException('invalid path');
+    if (!uploadId || !/^[a-zA-Z0-9_-]{6,64}$/.test(uploadId)) throw new BadRequestException('invalid upload id');
+    if (!overwrite) {
+      const idx = p.lastIndexOf('/');
+      const parent = idx <= 0 ? '/' : p.slice(0, idx);
+      const name = p.slice(idx + 1);
+      try {
+        const list: any = await this.agent.fileList(s.nodeId, serverId, parent);
+        const exists = Array.isArray(list) && list.some((e: any) => String(e?.name) === name && !e?.isDir);
+        if (exists) throw new ConflictException('File already exists');
+      } catch (e: any) {
+        if (e instanceof ConflictException) throw e;
+        // If the directory cannot be listed yet, continue with the merge.
+      }
+    }
+    await this.agent.fileMerge(s.nodeId, serverId, uploadId, p);
+    return { ok: true, path: p };
+  }
+
+  async cancelUpload(serverId: string, uploadId: string, userId?: string, isAdmin?: boolean) {
+    const s = await this.server(serverId, userId, isAdmin);
+    if (!uploadId || !/^[a-zA-Z0-9_-]{6,64}$/.test(uploadId)) throw new BadRequestException('invalid upload id');
+    return this.agent.fileUploadCleanup(s.nodeId, serverId, uploadId);
   }
 
   async remove(serverId: string, path: string, userId?: string, isAdmin?: boolean) {

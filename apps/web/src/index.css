@@ -213,6 +213,61 @@
   --menu-bg: rgba(255, 255, 255, 0.98);
 }
 
+[data-theme='ember'] {
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --dialog-radius: 14px;
+  --panel-bg: linear-gradient(180deg, color-mix(in srgb, var(--card) 92%, #ffbf5a 8%), var(--card));
+  --panel-border: color-mix(in srgb, #ffbf5a 18%, var(--border));
+  --panel-shadow: 0 22px 60px -36px rgba(0, 0, 0, 0.85), inset 0 1px 0 color-mix(in srgb, #ffbf5a 12%, transparent);
+  --sidebar-bg: linear-gradient(180deg, color-mix(in srgb, #ffbf5a 6%, #120b06), #120b06 40%);
+  --sidebar-border: color-mix(in srgb, #ffbf5a 16%, rgba(255, 255, 255, 0.06));
+  --dialog-bg: #130c07;
+  --dialog-border: color-mix(in srgb, #ffbf5a 28%, rgba(255, 255, 255, 0.1));
+  --menu-bg: rgba(16, 11, 7, 0.97);
+  --atmo-1: color-mix(in srgb, #ffbf5a 14%, transparent);
+  --input-bg: rgba(255, 255, 255, 0.04);
+}
+
+[data-mode='light'][data-theme='ember'] {
+  --panel-bg: linear-gradient(180deg, color-mix(in srgb, #ffffff 92%, #a35f06 8%), #ffffff);
+  --panel-border: color-mix(in srgb, #a35f06 22%, rgba(12, 30, 36, 0.1));
+  --sidebar-bg: linear-gradient(180deg, color-mix(in srgb, #a35f06 8%, #ffffff), #ffffff 42%);
+  --sidebar-border: color-mix(in srgb, #a35f06 22%, rgba(12, 30, 36, 0.1));
+  --dialog-bg: #ffffff;
+  --dialog-border: color-mix(in srgb, #a35f06 28%, rgba(12, 30, 36, 0.12));
+  --menu-bg: rgba(255, 255, 255, 0.98);
+}
+
+[data-theme='frost'] {
+  --radius-card: 20px;
+  --radius-control: 12px;
+  --dialog-radius: 22px;
+  --panel-bg: color-mix(in srgb, var(--card) 70%, transparent);
+  --panel-border: rgba(255, 255, 255, 0.16);
+  --panel-blur: 18px;
+  --panel-shadow: 0 24px 70px -40px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --sidebar-bg: color-mix(in srgb, var(--card) 60%, transparent);
+  --sidebar-blur: 22px;
+  --sidebar-border: rgba(255, 255, 255, 0.16);
+  --dialog-bg: color-mix(in srgb, var(--card) 82%, transparent);
+  --dialog-border: rgba(255, 255, 255, 0.22);
+  --menu-bg: color-mix(in srgb, var(--popover) 84%, transparent);
+  --input-bg: rgba(255, 255, 255, 0.06);
+}
+
+[data-mode='light'][data-theme='frost'] {
+  --panel-bg: rgba(255, 255, 255, 0.72);
+  --panel-border: rgba(255, 255, 255, 0.92);
+  --panel-shadow: 0 24px 70px -44px rgba(12, 40, 46, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --sidebar-bg: rgba(255, 255, 255, 0.7);
+  --sidebar-border: rgba(255, 255, 255, 0.92);
+  --dialog-bg: rgba(255, 255, 255, 0.88);
+  --dialog-border: rgba(255, 255, 255, 0.96);
+  --menu-bg: rgba(255, 255, 255, 0.92);
+  --input-bg: rgba(255, 255, 255, 0.6);
+}
+
 /* motion intensity */
 [data-motion='subtle'] { --motion-fast: 110ms; --motion-med: 180ms; }
 [data-motion='balanced'] { --motion-fast: 160ms; --motion-med: 260ms; }

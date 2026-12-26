@@ -50,11 +50,31 @@ export class FilesController {
   }
 
   @Post('upload')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 100 * 1024 * 1024 } }))
   async upload(@Param('id') id: string, @Req() req: any, @UploadedFile() file: any, @Query('path') path?: string) {
     if (!file?.buffer) throw new BadRequestException('file required');
     const base = (path && path.trim()) ? path.trim() : '/';
     const target = `${base.replace(/\/$/, '')}/${file.originalname}`;
     return this.svc.upload(id, target, file.buffer, req.user.sub, this.admin(req));
+  }
+
+  @Post('upload/chunk')
+  @UseInterceptors(FileInterceptor('chunk', { limits: { fileSize: 8 * 1024 * 1024 } }))
+  async uploadChunk(@Param('id') id: string, @Req() req: any, @UploadedFile() file: any, @Query('path') path?: string, @Query('uploadId') uploadId?: string, @Query('index') index?: string) {
+    if (!file?.buffer) throw new BadRequestException('chunk required');
+    const target = (path && path.trim()) ? path.trim() : '/';
+    const idx = Number(index);
+    return this.svc.uploadChunk(id, target, file.buffer, String(uploadId || ''), idx, req.user.sub, this.admin(req));
+  }
+
+  @Post('upload/complete')
+  async uploadComplete(@Param('id') id: string, @Req() req: any, @Query('path') path?: string, @Query('uploadId') uploadId?: string, @Query('overwrite') overwrite?: string) {
+    const target = (path && path.trim()) ? path.trim() : '/';
+    return this.svc.completeUpload(id, target, String(uploadId || ''), req.user.sub, this.admin(req), overwrite === 'true');
+  }
+
+  @Delete('upload')
+  async uploadCancel(@Param('id') id: string, @Req() req: any, @Query('uploadId') uploadId?: string) {
+    return this.svc.cancelUpload(id, String(uploadId || ''), req.user.sub, this.admin(req));
   }
 }

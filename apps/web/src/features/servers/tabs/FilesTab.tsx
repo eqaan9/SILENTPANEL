@@ -57,7 +57,14 @@ export function FilesTab({ server }: { server: Server }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
-  const [uploading, setUploading] = useState<{ name: string; percent: number } | null>(null)
+  const [uploads, setUploads] = useState<Array<{ id: string; name: string; relativePath: string; size: number; status: 'queued' | 'uploading' | 'done' | 'error' | 'cancelled'; loaded: number; total: number; speed: number; error?: string; abort?: AbortController; uploadId: string; targetPath: string; overwrite?: boolean }>>([])
+  const [overwriteQueue, setOverwriteQueue] = useState<string[]>([])
+  const [pendingOverwrite, setPendingOverwrite] = useState<string | null>(null)
+  const [dragActive, setDragActive] = useState(false)
+
+  useEffect(() => {
+    if (!pendingOverwrite && overwriteQueue.length) setPendingOverwrite(overwriteQueue[0])
+  }, [overwriteQueue, pendingOverwrite])
   const [editor, setEditor] = useState<{ path: string; name: string; content: string; original: string } | null>(null)
   const [editorLoading, setEditorLoading] = useState(false)
   const [savingFile, setSavingFile] = useState(false)
@@ -72,6 +79,8 @@ export function FilesTab({ server }: { server: Server }) {
   const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null)
   const [busy, setBusy] = useState(false)
   const uploadRef = useRef<HTMLInputElement>(null)
+  const folderRef = useRef<HTMLInputElement>(null)
+  const filesRef = useRef<Record<string, File>>({})
 
   const active = server.backendState !== 'installing' && Boolean(server.nodeName) && server.status !== 'offline'
 
@@ -258,54 +267,208 @@ export function FilesTab({ server }: { server: Server }) {
     }
   }
 
-  const handleUpload = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file) return
-    if (file.size > 10 * 1024 * 1024) {
-      toast.error('File too large', 'Uploads are limited to 10 MB from the panel. Use SFTP for larger files.')
-      return
-    }
-    setUploading({ name: file.name, percent: 0 })
-    const form = new FormData()
-    form.append('file', file)
-    const xhr = new XMLHttpRequest()
-    xhr.open('POST', `${API_BASE}/servers/${server.id}/files/upload?path=${encodeURIComponent(path)}`)
-    const token = getToken()
-    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
-    const adminToken = getAdminToken()
-    if (adminToken) xhr.setRequestHeader('x-admin-token', adminToken)
-    xhr.upload.onprogress = (progressEvent) => {
-      if (progressEvent.lengthComputable) {
-        setUploading({ name: file.name, percent: Math.round((progressEvent.loaded / progressEvent.total) * 100) })
+  const genId = () => (crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`)
+
+  const uploadFiles = (fileList: File[]) => {
+    if (!fileList.length) return
+    const tasks = fileList.map((file) => {
+      const relativePath = (file as any).webkitRelativePath || file.name
+      const targetPath = joinPath(path, relativePath)
+      return {
+        id: genId(),
+        name: file.name,
+        relativePath,
+        size: file.size,
+        status: 'queued' as const,
+        loaded: 0,
+        total: file.size,
+        speed: 0,
+        uploadId: `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+        targetPath,
+        file,
       }
+    })
+    setUploads((prev) => [...prev, ...tasks.map(({ file, ...rest }) => rest) as any])
+    filesRef.current = { ...filesRef.current, ...Object.fromEntries(tasks.map((t) => [t.id, t.file])) }
+    void runUploadQueue(tasks.map((t) => t.id))
+  }
+
+  const runUploadQueue = async (ids: string[]) => {
+    const CHUNK_SIZE = 4 * 1024 * 1024
+    for (const id of ids) {
+      const file = filesRef.current[id]
+      if (!file) continue
+      const task = uploads.find((u) => u.id === id) || (null as any)
+      // read latest task from state via functional update not possible here; fetch from uploads closure may be stale.
     }
-    xhr.onload = () => {
-      setUploading(null)
-      if (xhr.status >= 200 && xhr.status < 300) {
-        toast.success('Upload complete', `${file.name} was written to ${path}.`)
-        void load(path).then(() => refresh())
-      } else {
-        let message = `Upload failed (${xhr.status})`
-        try {
-          const parsed = JSON.parse(xhr.responseText)
-          if (parsed?.message) message = Array.isArray(parsed.message) ? parsed.message.join(', ') : String(parsed.message)
-        } catch {
-          // ignore
+    // Process sequentially using state updates
+    for (const id of ids) {
+      const file = filesRef.current[id]
+      if (!file) continue
+      const uploadId = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || genId().replace(/-/g, '')
+      // ensure uploadId valid: use a clean id
+      const cleanUploadId = `upl${Date.now().toString(36)}`
+      let targetPath = ''
+      setUploads((prev) => {
+        const t = prev.find((u) => u.id === id)
+        if (t) targetPath = t.targetPath
+        return prev.map((u) => (u.id === id ? { ...u, status: 'uploading', uploadId: cleanUploadId } : u))
+      })
+      if (!targetPath) continue
+      const abort = new AbortController()
+      setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, abort } : u)))
+      const totalChunks = Math.ceil(file.size / CHUNK_SIZE) || 1
+      let loaded = 0
+      let failed = false
+      let needsOverwrite = false
+      const startedAt = Date.now()
+      try {
+        for (let i = 0; i < totalChunks; i++) {
+          if (abort.signal.aborted) throw new Error('Cancelled')
+          const start = i * CHUNK_SIZE
+          const end = Math.min(file.size, start + CHUNK_SIZE)
+          const chunk = file.slice(start, end)
+          const buf = await chunk.arrayBuffer()
+          const form = new FormData()
+          form.append('chunk', new Blob([buf]))
+          const xhr = new XMLHttpRequest()
+          const url = `${API_BASE}/servers/${server.id}/files/upload/chunk?path=${encodeURIComponent(targetPath)}&uploadId=${encodeURIComponent(cleanUploadId)}&index=${i}`
+          await new Promise<void>((resolve, reject) => {
+            xhr.open('POST', url)
+            const token = getToken()
+            if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+            const adminToken = getAdminToken()
+            if (adminToken) xhr.setRequestHeader('x-admin-token', adminToken)
+            xhr.upload.onprogress = (pe) => {
+              if (pe.lengthComputable) {
+                const chunkLoaded = pe.loaded
+                const totalLoaded = start + chunkLoaded
+                const elapsed = (Date.now() - startedAt) / 1000
+                const speed = elapsed > 0 ? totalLoaded / elapsed : 0
+                setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, loaded: totalLoaded, speed } : u)))
+              }
+            }
+            xhr.onload = () => {
+              if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`Chunk ${i} failed (${xhr.status})`))
+            }
+            xhr.onerror = () => reject(new Error('Network error'))
+            abort.signal.addEventListener('abort', () => xhr.abort())
+            xhr.send(form)
+          })
+          loaded = end
         }
-        toast.error('Upload failed', message)
+        // complete
+        let overwrite = false
+        while (true) {
+          try {
+            await api(`/servers/${server.id}/files/upload/complete?path=${encodeURIComponent(targetPath)}&uploadId=${encodeURIComponent(cleanUploadId)}${overwrite ? '&overwrite=true' : ''}`, { method: 'POST' })
+            break
+          } catch (e: any) {
+            const msg = e?.message ?? String(e)
+            if (!overwrite && /already exists/i.test(msg)) {
+              needsOverwrite = true
+              // wait for user decision
+              await new Promise<void>((resolve, reject) => {
+                setOverwriteQueue((q) => [...q, id])
+                const check = setInterval(() => {
+                  setUploads((prev) => {
+                    const t = prev.find((u) => u.id === id)
+                    if (t?.overwrite) {
+                      overwrite = true
+                      clearInterval(check)
+                      resolve()
+                    }
+                    if (t?.status === 'cancelled') {
+                      clearInterval(check)
+                      reject(new Error('Overwrite declined'))
+                    }
+                    return prev
+                  })
+                }, 200)
+                setTimeout(() => { clearInterval(check); reject(new Error('Overwrite declined')) }, 5 * 60 * 1000)
+              })
+              if (!overwrite) throw new Error('Overwrite declined')
+              continue
+            }
+            throw e
+          }
+        }
+        setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: 'done', loaded: file.size } : u)))
+        toast.success('Upload complete', `${file.name} was written to ${path}.`)
+      } catch (e: any) {
+        if (abort.signal.aborted) {
+          setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: 'cancelled' } : u)))
+          void api(`/servers/${server.id}/files/upload?uploadId=${encodeURIComponent(cleanUploadId)}`, { method: 'DELETE' }).catch(() => {})
+        } else {
+          setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: 'error', error: e?.message ?? 'Upload failed' } : u)))
+          toast.error('Upload failed', e?.message ?? 'Upload failed')
+        }
       }
     }
-    xhr.onerror = () => {
-      setUploading(null)
-      toast.error('Upload failed', 'The API could not be reached.')
+    await load(path)
+    await refresh()
+  }
+
+  const handleUpload = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (!files.length) return
+    uploadFiles(files)
+  }
+
+  const handleDrop = (event: React.DragEvent) => {
+    event.preventDefault()
+    setDragActive(false)
+    const items = event.dataTransfer.items
+    if (items && items.length) {
+      const collected: File[] = []
+      const traverse = (entry: any, prefix: string): Promise<void> => new Promise((resolve) => {
+        if (entry.isFile) {
+          entry.file((f: File) => {
+            // attach relative path
+            Object.defineProperty(f, 'webkitRelativePath', { value: prefix + f.name })
+            collected.push(f)
+            resolve()
+          })
+        } else if (entry.isDirectory) {
+          const reader = entry.createReader()
+          reader.readEntries(async (entries: any[]) => {
+            for (const e of entries) await traverse(e, `${prefix}${entry.name}/`)
+            resolve()
+          })
+        } else resolve()
+      })
+      const promises = Array.from(items).map((item) => {
+        const entry = (item as any).webkitGetAsEntry?.()
+        return entry ? traverse(entry, '') : Promise.resolve()
+      })
+      void Promise.all(promises).then(() => uploadFiles(collected))
+    } else {
+      uploadFiles(Array.from(event.dataTransfer.files))
     }
-    xhr.send(form)
+  }
+
+  const cancelUpload = (id: string) => {
+    setUploads((prev) => {
+      const t = prev.find((u) => u.id === id)
+      t?.abort?.abort()
+      return prev.map((u) => (u.id === id ? { ...u, status: 'cancelled' } : u))
+    })
+  }
+
+  const retryUpload = (id: string) => {
+    setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: 'queued', loaded: 0, error: undefined } : u)))
+    void runUploadQueue([id])
   }
 
   return (
     <div className="space-y-4" role="tabpanel" id="panel-files" aria-labelledby="tab-files">
-      <section className="panel overflow-hidden">
+      <section
+        className={`panel overflow-hidden ${dragActive ? 'ring-2 ring-primary' : ''}`}
+        onDragOver={(e) => { e.preventDefault(); setDragActive(true) }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={handleDrop}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">Server files</h2>
@@ -340,23 +503,55 @@ export function FilesTab({ server }: { server: Server }) {
               <FileText className="size-3.5" aria-hidden="true" />
               New file
             </Button>
-            <Button variant="primary" size="sm" onClick={() => uploadRef.current?.click()} loading={Boolean(uploading)}>
-              {!uploading ? <Upload className="size-3.5" aria-hidden="true" /> : null}
-              {uploading ? `Uploading ${uploading.percent}%` : 'Upload'}
+            <Button variant="primary" size="sm" onClick={() => uploadRef.current?.click()}>
+              <Upload className="size-3.5" aria-hidden="true" />
+              Upload files
             </Button>
-            <input ref={uploadRef} type="file" className="hidden" onChange={handleUpload} aria-hidden="true" tabIndex={-1} />
+            <Button variant="secondary" size="sm" onClick={() => folderRef.current?.click()}>
+              <Folder className="size-3.5" aria-hidden="true" />
+              Upload folder
+            </Button>
+            <input ref={uploadRef} type="file" multiple className="hidden" onChange={handleUpload} aria-hidden="true" tabIndex={-1} />
+            <input ref={folderRef} type="file" multiple webkitdirectory="" className="hidden" onChange={handleUpload} aria-hidden="true" tabIndex={-1} />
           </div>
         </div>
 
-        {uploading ? (
-          <div className="border-b border-border px-4 py-2.5 sm:px-5">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="truncate">{uploading.name}</span>
-              <span>{uploading.percent}%</span>
-            </div>
-            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-secondary">
-              <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${uploading.percent}%` }} />
-            </div>
+        {uploads.length ? (
+          <div className="space-y-2 border-b border-border px-4 py-2.5 sm:px-5">
+            {uploads.map((u) => {
+              const pct = u.total ? Math.min(100, Math.round((u.loaded / u.total) * 100)) : 0
+              return (
+                <div key={u.id} className="rounded-lg border border-border/60 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-foreground">{u.relativePath}</span>
+                    <span className="shrink-0 text-muted-foreground">
+                      {u.status === 'done' ? 'Done' : u.status === 'error' ? 'Failed' : u.status === 'cancelled' ? 'Cancelled' : `${pct}%`}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-secondary">
+                    <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${u.status === 'done' ? 100 : pct}%` }} />
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>
+                      {formatSizeKb(u.loaded)} / {formatSizeKb(u.total)}
+                      {u.status === 'uploading' && u.speed ? ` · ${formatSizeKb(u.speed)}/s` : ''}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      {u.status === 'uploading' || u.status === 'queued' ? (
+                        <Button variant="ghost" size="sm" onClick={() => cancelUpload(u.id)}>Cancel</Button>
+                      ) : null}
+                      {u.status === 'error' || u.status === 'cancelled' ? (
+                        <Button variant="ghost" size="sm" onClick={() => retryUpload(u.id)}>Retry</Button>
+                      ) : null}
+                      {u.status === 'done' || u.status === 'error' || u.status === 'cancelled' ? (
+                        <Button variant="ghost" size="sm" onClick={() => setUploads((prev) => prev.filter((x) => x.id !== u.id))}>Dismiss</Button>
+                      ) : null}
+                    </span>
+                  </div>
+                  {u.error ? <p className="mt-1 text-[11px] text-danger">{u.error}</p> : null}
+                </div>
+              )
+            })}
           </div>
         ) : null}
 
@@ -542,6 +737,28 @@ export function FilesTab({ server }: { server: Server }) {
       >
         {deleteTarget?.isDir ? <p>Every file inside this folder is deleted recursively.</p> : <p>The file is removed from the server directory.</p>}
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={Boolean(pendingOverwrite)}
+        onClose={() => {
+          if (pendingOverwrite) {
+            setUploads((prev) => prev.map((u) => (u.id === pendingOverwrite ? { ...u, status: 'cancelled' } : u)))
+            setPendingOverwrite(null)
+            setOverwriteQueue((q) => q.filter((x) => x !== pendingOverwrite))
+          }
+        }}
+        onConfirm={() => {
+          if (pendingOverwrite) {
+            setUploads((prev) => prev.map((u) => (u.id === pendingOverwrite ? { ...u, overwrite: true } : u)))
+            setPendingOverwrite(null)
+            setOverwriteQueue((q) => q.filter((x) => x !== pendingOverwrite))
+          }
+        }}
+        title="Overwrite existing file?"
+        description="A file with this name already exists. Replace it?"
+        confirmLabel="Overwrite"
+        tone="danger"
+      />
     </div>
   )
 }

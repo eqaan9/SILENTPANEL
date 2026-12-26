@@ -164,6 +164,66 @@ export function OverviewTab({ server }: { server: Server }) {
         />
       </div>
 
+      <section className="panel p-4 sm:p-5" aria-labelledby="startup-stages-heading">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Activity className="size-4 text-primary" aria-hidden="true" />
+            <h3 id="startup-stages-heading" className="section-title">Startup stages &amp; performance</h3>
+          </div>
+          <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">Live status</span>
+        </div>
+        <ol className="mt-4 flex flex-wrap items-center gap-2" aria-label="Startup stages">
+          {(['installing', 'offline', 'starting', 'running'] as const).map((stage, index) => {
+            const current =
+              (stage === 'running' && isRunning) ||
+              (stage === 'starting' && isStarting) ||
+              (stage === 'offline' && (server.status === 'offline' || server.status === 'stopped')) ||
+              (stage === 'installing' && server.status === 'installing')
+            return (
+              <li key={stage} className="flex items-center gap-2">
+                <span
+                  className={cn(
+                    'flex size-6 items-center justify-center rounded-full border text-[10px] font-semibold',
+                    current
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-secondary/40 text-muted-foreground',
+                  )}
+                  aria-current={current ? 'step' : undefined}
+                >
+                  {index + 1}
+                </span>
+                <span className={cn('text-xs font-medium', current ? 'text-foreground' : 'text-muted-foreground')}>
+                  {stage.charAt(0).toUpperCase() + stage.slice(1)}
+                </span>
+                {index < 3 ? <span className="text-muted-foreground/50" aria-hidden="true">→</span> : null}
+              </li>
+            )
+          })}
+        </ol>
+        <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
+            <dt className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">TPS</dt>
+            <dd className="mt-0.5 text-sm font-semibold text-foreground">N/A</dd>
+            <p className="mt-0.5 text-[10px] text-muted-foreground">Not collected by the agent yet.</p>
+          </div>
+          <div className="rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
+            <dt className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">MSPT</dt>
+            <dd className="mt-0.5 text-sm font-semibold text-foreground">N/A</dd>
+            <p className="mt-0.5 text-[10px] text-muted-foreground">Not collected by the agent yet.</p>
+          </div>
+          <div className="rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
+            <dt className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">Status</dt>
+            <dd className="mt-0.5 text-sm font-semibold text-foreground">{server.status}</dd>
+            <p className="mt-0.5 text-[10px] text-muted-foreground">Current server state.</p>
+          </div>
+          <div className="rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
+            <dt className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">Uptime</dt>
+            <dd className="mt-0.5 text-sm font-semibold text-foreground">{isRunning ? formatUptime(server.startedAt) : '—'}</dd>
+            <p className="mt-0.5 text-[10px] text-muted-foreground">Since last start.</p>
+          </div>
+        </dl>
+      </section>
+
       <div className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <span className="flex items-center gap-2 text-xs font-medium text-foreground">

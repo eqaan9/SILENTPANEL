@@ -272,6 +272,15 @@ export class AgentClientService {
     if (base64) body.base64 = base64; else body.content = content;
     return this.request(nodeId, 'PUT', `/servers/${serverId}/files/content?path=${encodeURIComponent(path)}`, body);
   }
+  fileAppend(nodeId: string, serverId: string, path: string, base64: string) {
+    return this.request(nodeId, 'POST', `/servers/${serverId}/files/append?path=${encodeURIComponent(path)}`, { data: base64 });
+  }
+  fileMerge(nodeId: string, serverId: string, uploadId: string, finalPath: string) {
+    return this.request(nodeId, 'POST', `/servers/${serverId}/files/upload/merge`, { uploadId, finalPath });
+  }
+  fileUploadCleanup(nodeId: string, serverId: string, uploadId: string) {
+    return this.request(nodeId, 'DELETE', `/servers/${serverId}/files/upload?uploadId=${encodeURIComponent(uploadId)}`);
+  }
   fileDelete(nodeId: string, serverId: string, path: string) {
     return this.request(nodeId, 'DELETE', `/servers/${serverId}/files?path=${encodeURIComponent(path)}`);
   }

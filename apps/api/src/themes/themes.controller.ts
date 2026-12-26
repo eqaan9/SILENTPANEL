@@ -1,8 +1,10 @@
-import { Controller, Get, Post, Patch, Param, Body, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Param, Body, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { AdminGuard } from '../auth/admin.guard';
 import { ThemesService } from './themes.service';
 import { InstallThemeDto } from './dto/install-theme.dto';
 import { UpdateThemeDto } from './dto/update-theme.dto';
+import { CreateThemeDto, AdminUpdateThemeDto } from './dto/create-theme.dto';
 
 @Controller()
 @UseGuards(JwtAuthGuard)
@@ -14,6 +16,24 @@ export class ThemesController {
 
   @Get('themes/:id')
   get(@Param('id') id: string) { return this.svc.get(id); }
+
+  @Post('themes')
+  @UseGuards(AdminGuard)
+  create(@Body() body: CreateThemeDto) {
+    return this.svc.create(body);
+  }
+
+  @Patch('themes/:id')
+  @UseGuards(AdminGuard)
+  adminUpdate(@Param('id') id: string, @Body() body: AdminUpdateThemeDto) {
+    return this.svc.adminUpdate(id, body);
+  }
+
+  @Delete('themes/:id')
+  @UseGuards(AdminGuard)
+  remove(@Param('id') id: string) {
+    return this.svc.remove(id);
+  }
 
   @Post('themes/install')
   install(@Req() req: any, @Body() body: InstallThemeDto) {

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -144,8 +146,28 @@ func dockerFileRead(w http.ResponseWriter, r *http.Request) {
 	}
 	out, se, err := execInContainer(cid, []string{"sh", "-c", "test -f \"$1\" && cat \"$1\"", "_", containerPath(p)}, "")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		// Fall back to docker cp for stopped containers.
+		tmp, terr := os.CreateTemp("", "silentpanel-read-*")
+		if terr != nil {
+			http.Error(w, terr.Error(), http.StatusInternalServerError)
+			return
+		}
+		tmp.Close()
+		os.Remove(tmp.Name())
+		cpCmd := exec.Command("docker", "cp", cid+":"+containerPath(p), tmp.Name())
+		if outb, cpErr := cpCmd.CombinedOutput(); cpErr != nil {
+			http.Error(w, string(outb), http.StatusInternalServerError)
+			return
+		}
+		data, rerr := os.ReadFile(tmp.Name())
+		os.Remove(tmp.Name())
+		if rerr != nil {
+			http.Error(w, rerr.Error(), http.StatusInternalServerError)
+			return
+		}
+		out = string(data)
+		se = ""
+		err = nil
 	}
 	if out == "" && strings.TrimSpace(se) != "" {
 		http.Error(w, se, http.StatusNotFound)
@@ -192,13 +214,30 @@ func dockerFileWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	cmd := "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\""
 	_, se, err := execInContainer(cid, []string{"sh", "-c", cmd, "_", containerPath(p)}, content)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if strings.TrimSpace(se) != "" {
-		http.Error(w, se, http.StatusInternalServerError)
-		return
+	if err != nil || strings.TrimSpace(se) != "" {
+		// Fall back to docker cp, which works even when the container is stopped.
+		tmp, terr := os.CreateTemp("", "silentpanel-write-*")
+		if terr != nil {
+			http.Error(w, terr.Error(), http.StatusInternalServerError)
+			return
+		}
+		if _, werr := tmp.WriteString(content); werr != nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+			http.Error(w, werr.Error(), http.StatusInternalServerError)
+			return
+		}
+		tmp.Close()
+		cpCmd := exec.Command("docker", "cp", tmp.Name(), cid+":"+containerPath(p))
+		out, cpErr := cpCmd.CombinedOutput()
+		os.Remove(tmp.Name())
+		if cpErr != nil {
+			msg := string(out)
+			if msg == "" { msg = err.Error() }
+			if strings.TrimSpace(se) != "" { msg = se }
+			http.Error(w, "write failed: "+msg, http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)
@@ -302,6 +341,124 @@ func dockerFileDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment; filename="+path.Base(p))
 	w.Write(dec)
+}
+
+// dockerFileAppend appends raw bytes to a file inside the container, creating
+// parent directories as needed. It is used by chunked uploads so large files
+// never have to be buffered as one request.
+func dockerFileAppend(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cid, err := containerIDFor(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	p, err := sanitizePath(r.URL.Query().Get("path"))
+	if err != nil || p == "/" {
+		http.Error(w, "invalid path", http.StatusBadRequest)
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 16*1024*1024))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var payload struct {
+		Data    string `json:"data"`
+		Content string `json:"content"`
+	}
+	data := raw
+	if len(raw) > 0 && raw[0] == '{' {
+		if json.Unmarshal(raw, &payload) == nil {
+			if payload.Data != "" {
+				dec, err := base64.StdEncoding.DecodeString(payload.Data)
+				if err != nil {
+					http.Error(w, "invalid base64", http.StatusBadRequest)
+					return
+				}
+				data = dec
+			} else if payload.Content != "" {
+				data = []byte(payload.Content)
+			}
+		}
+	}
+	cmd := "mkdir -p \"$(dirname \"$1\")\" && cat >> \"$1\""
+	_, se, err := execInContainer(cid, []string{"sh", "-c", cmd, "_", containerPath(p)}, string(data))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if strings.TrimSpace(se) != "" {
+		http.Error(w, se, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"ok":true,"bytes":%d}`, len(data))
+}
+
+// dockerFileMerge concatenates uploaded chunk files into a single final file and
+// removes the temporary chunk directory. Chunk files are named <index>.part.
+func dockerFileMerge(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cid, err := containerIDFor(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	var body struct {
+		UploadID string `json:"uploadId"`
+		FinalPath string `json:"finalPath"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if body.UploadID == "" || body.FinalPath == "" {
+		http.Error(w, "uploadId and finalPath required", http.StatusBadRequest)
+		return
+	}
+	uid := body.UploadID
+	if strings.ContainsAny(uid, "/\\.. ") {
+		http.Error(w, "invalid upload id", http.StatusBadRequest)
+		return
+	}
+	fp, err := sanitizePath(body.FinalPath)
+	if err != nil || fp == "/" {
+		http.Error(w, "invalid final path", http.StatusBadRequest)
+		return
+	}
+	partsDir := containerPath("/.silentpanel-uploads/" + uid)
+	final := containerPath(fp)
+	cmd := fmt.Sprintf("mkdir -p \"$(dirname \"%s\")\" && (ls %s/*.part >/dev/null 2>&1 || exit 1) && cat $(ls -v %s/*.part) > %s && rm -rf %s", final, shellQuote(partsDir), shellQuote(partsDir), shellQuote(final), shellQuote(partsDir))
+	_, se, err := execInContainer(cid, []string{"sh", "-c", cmd}, "")
+	if err != nil || strings.TrimSpace(se) != "" {
+		http.Error(w, "merge failed: "+se, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprint(w, `{"ok":true}`)
+}
+
+// dockerUploadCleanup removes a temporary upload directory.
+func dockerUploadCleanup(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cid, err := containerIDFor(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	uid := r.URL.Query().Get("uploadId")
+	if uid == "" || strings.ContainsAny(uid, "/\\.. ") {
+		http.Error(w, "invalid upload id", http.StatusBadRequest)
+		return
+	}
+	_, se, err := execInContainer(cid, []string{"rm", "-rf", containerPath("/.silentpanel-uploads/" + uid)}, "")
+	if err != nil || strings.TrimSpace(se) != "" {
+		http.Error(w, "cleanup failed: "+se, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprint(w, `{"ok":true}`)
 }
 
 func shellQuote(s string) string {

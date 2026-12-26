@@ -366,6 +366,8 @@ const PRESET_SWATCH: Record<ThemePreset, string> = {
   silent: 'linear-gradient(135deg, #0c1318, #18242c)',
   prism: 'radial-gradient(circle at 25% 20%, rgba(45,226,196,0.55), transparent 60%), radial-gradient(circle at 85% 90%, rgba(255,180,90,0.4), transparent 55%), #0a1520',
   nexus: 'repeating-linear-gradient(0deg, rgba(45,226,196,0.14) 0 1px, transparent 1px 8px), repeating-linear-gradient(90deg, rgba(45,226,196,0.14) 0 1px, transparent 1px 8px), #070c10',
+  ember: 'radial-gradient(circle at 30% 20%, rgba(255,191,90,0.35), transparent 60%), #140d08',
+  frost: 'radial-gradient(circle at 70% 80%, rgba(92,184,255,0.3), transparent 60%), #0a1016',
 }
 
 function AppearanceDefaultsGroup({ settings }: { settings: PanelSettings }) {

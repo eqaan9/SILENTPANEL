@@ -83,6 +83,32 @@ const PRESET_THUMBS: Record<ThemePreset, ReactNode> = {
       </div>
     </div>
   ),
+  ember: (
+    <div className="flex h-full w-full gap-1.5 bg-[#140d08] p-2">
+      <div className="w-1/4 rounded-[6px] border border-white/8 bg-[#1c120a]" />
+      <div className="flex flex-1 flex-col gap-1.5">
+        <div className="h-1.5 w-2/5 rounded-full bg-white/25" />
+        <div className="grid flex-1 grid-cols-2 gap-1.5">
+          <div className="rounded-[6px] border border-white/8 bg-[#20150c]" />
+          <div className="rounded-[6px] border border-white/8 bg-[#20150c]" />
+        </div>
+        <div className="h-2 w-2/5 rounded-full bg-[#ffbf5a]" />
+      </div>
+    </div>
+  ),
+  frost: (
+    <div className="flex h-full w-full gap-1.5 bg-[#0a1016] p-2">
+      <div className="w-1/4 rounded-[10px] border border-white/15 bg-white/5" />
+      <div className="flex flex-1 flex-col gap-1.5">
+        <div className="h-1.5 w-2/5 rounded-full bg-white/30" />
+        <div className="grid flex-1 grid-cols-2 gap-1.5">
+          <div className="rounded-[8px] border border-white/15 bg-white/8" />
+          <div className="rounded-[8px] border border-white/15 bg-white/8" />
+        </div>
+        <div className="h-2 w-2/5 rounded-full bg-[#5cb8ff]" />
+      </div>
+    </div>
+  ),
 }
 
 const ANIMATION_META: Record<AnimationIntensity, { label: string; description: string }> = {

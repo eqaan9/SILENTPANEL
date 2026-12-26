@@ -72,6 +72,21 @@ export function ConsoleTab({ server }: { server: Server }) {
   const bottomRef = useRef<HTMLDivElement>(null)
   const pausedRef = useRef(paused)
   pausedRef.current = paused
+  const atBottomRef = useRef(true)
+
+  useEffect(() => {
+    const el = scrollContainerRef.current
+    if (!el) return
+    const onScroll = () => {
+      atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    atBottomRef.current = true
+  }, [server.id])
 
   const active = server.status === 'running' || server.status === 'starting'
 
@@ -118,8 +133,16 @@ export function ConsoleTab({ server }: { server: Server }) {
   useEffect(() => {
     if (!autoScroll || paused) return
     const el = scrollContainerRef.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
   }, [lines, autoScroll, paused])
+
+  useEffect(() => {
+    if (!autoScroll) return
+    const el = scrollContainerRef.current
+    if (!el) return
+    atBottomRef.current = true
+    el.scrollTop = el.scrollHeight
+  }, [autoScroll])
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()

@@ -58,7 +58,7 @@ describe('Node system e2e: enrollment, live status and reverse command channel',
     const word = await fetch(`${BASE}/nodes`, {
       method: 'POST',
       headers: adminHeaders(),
-      body: JSON.stringify({ name: 'bad-host-node-2', connectionMode: 'direct', hostname: 'anything' }),
+      body: JSON.stringify({ name: 'bad-host-node-2', connectionMode: 'direct', hostname: 'not a valid host!' }),
     });
     expect(word.status).toBe(400);
   });

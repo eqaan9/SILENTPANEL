@@ -47,6 +47,10 @@ export function ConnectivityPlayitSection({ server, onUpdated }: { server: Serve
   }, [server.id])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    const timer = window.setInterval(() => { void load() }, 15000)
+    return () => window.clearInterval(timer)
+  }, [load])
 
   const saveMethod = async () => {
     setBusy('method')

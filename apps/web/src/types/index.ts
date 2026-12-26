@@ -4,7 +4,7 @@ export type ServerStatus = 'running' | 'stopped' | 'starting' | 'offline'
 
 export type NodeStatus = 'online' | 'offline' | 'pending' | 'reconnecting'
 
-export type ThemePreset = 'silent' | 'prism' | 'nexus'
+export type ThemePreset = 'silent' | 'prism' | 'nexus' | 'ember' | 'frost'
 
 export type AccentColor = 'teal' | 'mint' | 'sky' | 'amber' | 'rose'
 

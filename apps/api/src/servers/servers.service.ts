@@ -14,7 +14,6 @@ const PROPERTY_ENV: Record<string, string> = {
   onlineMode: 'ONLINE_MODE',
   pvp: 'PVP',
   hardcore: 'HARDCORE',
-  whitelist: 'WHITELIST',
   simulationDistance: 'SIMULATION_DISTANCE',
   levelName: 'LEVEL',
   levelSeed: 'SEED',
@@ -246,6 +245,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     for (const a of allocs) ports['25565/tcp'] = String(a.port);
     const env = [
       'EULA=TRUE',
+      'OVERRIDE_SERVER_PROPERTIES=FALSE',
       `TYPE=${SOFTWARE_TYPES[String(server.software).toLowerCase()] ?? String(server.software).toUpperCase()}`,
       `VERSION=${server.version}`,
       `MEMORY=${server.memoryMb}M`,
@@ -296,7 +296,10 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
         const res: any = await this.agent.createContainer(server.nodeId, payload);
         if (!res?.containerId) throw new Error('Node did not return a container id');
         await prisma.server.update({ where: { id }, data: { containerId: res.containerId } });
+        server.containerId = res.containerId;
       }
+      const props = { ...DEFAULT_PROPERTIES, ...((server.settings as any)?.properties ?? {}) };
+      await this.writeServerProperties(server, props).catch(() => {});
       await this.agent.startServer(server.nodeId, id);
       const st = await this.agent.stateServer(server.nodeId, id);
       const state = st?.state === 'running' ? 'running' : 'starting';
@@ -325,6 +328,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     const server = await this.canDo(id, userId as string, role, 'power');
     await this.updateState(id, 'starting');
     try {
+      const props = { ...DEFAULT_PROPERTIES, ...((server.settings as any)?.properties ?? {}) };
+      await this.writeServerProperties(server, props).catch(() => {});
       await this.agent.restartServer(server.nodeId, id);
       const st = await this.agent.stateServer(server.nodeId, id);
       return this.updateState(id, st?.state === 'running' ? 'running' : 'starting');

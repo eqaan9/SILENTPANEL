@@ -123,8 +123,11 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /servers/{id}/files", dockerFileList)
 	mux.HandleFunc("GET /servers/{id}/files/content", dockerFileRead)
 	mux.HandleFunc("PUT /servers/{id}/files/content", dockerFileWrite)
+	mux.HandleFunc("POST /servers/{id}/files/append", dockerFileAppend)
 	mux.HandleFunc("DELETE /servers/{id}/files", dockerFileDelete)
 	mux.HandleFunc("POST /servers/{id}/files/mkdir", dockerFileMkdir)
+	mux.HandleFunc("POST /servers/{id}/files/upload/merge", dockerFileMerge)
+	mux.HandleFunc("DELETE /servers/{id}/files/upload", dockerUploadCleanup)
 	mux.HandleFunc("POST /servers/{id}/files/rename", dockerFileRename)
 	mux.HandleFunc("GET /servers/{id}/files/download", dockerFileDownload)
 

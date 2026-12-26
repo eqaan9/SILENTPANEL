@@ -40,6 +40,20 @@ export const THEME_PRESETS: {
     description: 'Angular, high-contrast surfaces with expressive server cards and luminous status accents.',
     particles: false,
   },
+  {
+    id: 'ember',
+    name: 'EMBER',
+    tagline: 'Warm',
+    description: 'Warm amber surfaces with soft corners and a cosy, grounded feel.',
+    particles: false,
+  },
+  {
+    id: 'frost',
+    name: 'FROST',
+    tagline: 'Cool',
+    description: 'Cool, airy surfaces with crisp edges and bright, open spacing.',
+    particles: false,
+  },
 ];
 
 export function defaultPreferences(overrides: Partial<ThemePreferences> = {}): ThemePreferences {
