@@ -283,7 +283,7 @@ export function FilesTab({ server }: { server: Server }) {
         loaded: 0,
         total: file.size,
         speed: 0,
-        uploadId: `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+        uploadId: `upl${genId().replace(/-/g, '')}`,
         targetPath,
         file,
       }
@@ -298,23 +298,14 @@ export function FilesTab({ server }: { server: Server }) {
     for (const id of ids) {
       const file = filesRef.current[id]
       if (!file) continue
-      const task = uploads.find((u) => u.id === id) || (null as any)
-      // read latest task from state via functional update not possible here; fetch from uploads closure may be stale.
-    }
-    // Process sequentially using state updates
-    for (const id of ids) {
-      const file = filesRef.current[id]
-      if (!file) continue
-      const uploadId = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || genId().replace(/-/g, '')
-      // ensure uploadId valid: use a clean id
-      const cleanUploadId = `upl${Date.now().toString(36)}`
       let targetPath = ''
+      let uploadId = ''
       setUploads((prev) => {
         const t = prev.find((u) => u.id === id)
-        if (t) targetPath = t.targetPath
-        return prev.map((u) => (u.id === id ? { ...u, status: 'uploading', uploadId: cleanUploadId } : u))
+        if (t) { targetPath = t.targetPath; uploadId = t.uploadId }
+        return prev.map((u) => (u.id === id ? { ...u, status: 'uploading' } : u))
       })
-      if (!targetPath) continue
+      if (!targetPath || !uploadId) continue
       const abort = new AbortController()
       setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, abort } : u)))
       const totalChunks = Math.ceil(file.size / CHUNK_SIZE) || 1
@@ -332,7 +323,7 @@ export function FilesTab({ server }: { server: Server }) {
           const form = new FormData()
           form.append('chunk', new Blob([buf]))
           const xhr = new XMLHttpRequest()
-          const url = `${API_BASE}/servers/${server.id}/files/upload/chunk?path=${encodeURIComponent(targetPath)}&uploadId=${encodeURIComponent(cleanUploadId)}&index=${i}`
+          const url = `${API_BASE}/servers/${server.id}/files/upload/chunk?path=${encodeURIComponent(targetPath)}&uploadId=${encodeURIComponent(uploadId)}&index=${i}`
           await new Promise<void>((resolve, reject) => {
             xhr.open('POST', url)
             const token = getToken()
@@ -361,7 +352,7 @@ export function FilesTab({ server }: { server: Server }) {
         let overwrite = false
         while (true) {
           try {
-            await api(`/servers/${server.id}/files/upload/complete?path=${encodeURIComponent(targetPath)}&uploadId=${encodeURIComponent(cleanUploadId)}${overwrite ? '&overwrite=true' : ''}`, { method: 'POST' })
+            await api(`/servers/${server.id}/files/upload/complete?path=${encodeURIComponent(targetPath)}&uploadId=${encodeURIComponent(uploadId)}${overwrite ? '&overwrite=true' : ''}`, { method: 'POST' })
             break
           } catch (e: any) {
             const msg = e?.message ?? String(e)
@@ -398,7 +389,7 @@ export function FilesTab({ server }: { server: Server }) {
       } catch (e: any) {
         if (abort.signal.aborted) {
           setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: 'cancelled' } : u)))
-          void api(`/servers/${server.id}/files/upload?uploadId=${encodeURIComponent(cleanUploadId)}`, { method: 'DELETE' }).catch(() => {})
+          void api(`/servers/${server.id}/files/upload?uploadId=${encodeURIComponent(uploadId)}`, { method: 'DELETE' }).catch(() => {})
         } else {
           setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: 'error', error: e?.message ?? 'Upload failed' } : u)))
           toast.error('Upload failed', e?.message ?? 'Upload failed')

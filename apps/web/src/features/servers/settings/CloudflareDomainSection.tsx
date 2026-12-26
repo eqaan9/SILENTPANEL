@@ -37,7 +37,7 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
 
   useEffect(() => { void load() }, [load])
   useEffect(() => {
-    const timer = window.setInterval(() => { void load() }, 30000)
+    const timer = window.setInterval(() => { if (!document.hidden) void load() }, 30000)
     return () => window.clearInterval(timer)
   }, [load])
 

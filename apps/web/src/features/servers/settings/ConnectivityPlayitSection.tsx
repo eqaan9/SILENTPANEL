@@ -48,7 +48,7 @@ export function ConnectivityPlayitSection({ server, onUpdated }: { server: Serve
 
   useEffect(() => { void load() }, [load])
   useEffect(() => {
-    const timer = window.setInterval(() => { void load() }, 15000)
+    const timer = window.setInterval(() => { if (!document.hidden) void load() }, 15000)
     return () => window.clearInterval(timer)
   }, [load])
 
