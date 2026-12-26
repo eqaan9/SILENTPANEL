@@ -415,6 +415,17 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     // Console gateway polls agent logs and state, so no direct coupling needed.
   }
 
+  async tps(id: string, userId?: string, isAdmin?: boolean, role = 'customer') {
+    const s = await this.get(id, userId, isAdmin, role);
+    if (!s.containerId || !s.nodeId) return { available: false, reason: 'Server has no running container.' };
+    try {
+      const res: any = await this.agent.tpsServer(s.nodeId, id);
+      return res ?? { available: false, reason: 'No response from agent.' };
+    } catch (e: any) {
+      return { available: false, reason: e?.message ?? 'Agent unreachable.' };
+    }
+  }
+
   async resources(id: string, userId?: string, isAdmin?: boolean, role = 'customer') {
     const s = await this.get(id, userId, isAdmin, role);
     const latest = await prisma.serverMetric.findFirst({ where: { serverId: id }, orderBy: { recordedAt: 'desc' } });

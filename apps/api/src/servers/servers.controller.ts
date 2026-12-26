@@ -128,6 +128,9 @@ export class ServersController {
   @Get(':id/resources')
   resources(@Param('id') id: string, @Req() req: any) { const c = this.ctx(req); return this.svc.resources(id, c.userId, c.isAdmin, c.role); }
 
+  @Get(':id/tps')
+  tps(@Param('id') id: string, @Req() req: any) { const c = this.ctx(req); return this.svc.tps(id, c.userId, c.isAdmin, c.role); }
+
   @Get(':id/metrics')
   metrics(@Param('id') id: string, @Query('limit') limit: string | undefined, @Query('minutes') minutes: string | undefined, @Req() req: any) {
     const c = this.ctx(req);

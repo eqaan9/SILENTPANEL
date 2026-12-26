@@ -16,7 +16,7 @@ import (
 var (
 	panelURL        string
 	enrollmentToken = os.Getenv("ENROLLMENT_TOKEN")
-	agentVersion    = "0.4.0"
+	agentVersion    = "0.4.1"
 	creds           Creds
 	credsMu         sync.RWMutex
 	secretProvider  = func() string { return getCreds().AgentSecret }
@@ -110,6 +110,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /servers/{id}/stats", dockerStats)
 	mux.HandleFunc("GET /servers/{id}/state", dockerInspect)
 	mux.HandleFunc("GET /servers/{id}/logs", dockerLogs)
+	mux.HandleFunc("GET /servers/{id}/tps", dockerTps)
 	mux.HandleFunc("POST /servers/{id}/exec", dockerExec)
 	mux.HandleFunc("POST /servers/{id}/command", dockerCommand)
 

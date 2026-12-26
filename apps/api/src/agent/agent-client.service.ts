@@ -235,6 +235,7 @@ export class AgentClientService {
   killServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/kill`, {}, { timeoutMs: 60000 }); }
   removeServer(nodeId: string, serverId: string) { return this.request(nodeId, 'DELETE', `/servers/${serverId}`, undefined, { timeoutMs: 60000 }); }
   statsServer(nodeId: string, serverId: string) { return this.request(nodeId, 'GET', `/servers/${serverId}/stats`, undefined, { timeoutMs: 20000 }); }
+  tpsServer(nodeId: string, serverId: string) { return this.request(nodeId, 'GET', `/servers/${serverId}/tps`, undefined, { timeoutMs: 20000 }); }
   stateServer(nodeId: string, serverId: string): Promise<{ state: string; running?: boolean; exitCode?: number }> {
     return this.request(nodeId, 'GET', `/servers/${serverId}/state`, undefined, { timeoutMs: 15000 });
   }

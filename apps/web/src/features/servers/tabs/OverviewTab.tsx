@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Activity,
   Clock,
@@ -23,6 +23,7 @@ import {
   serverTelemetryConfig,
 } from '@/features/servers/server-utils'
 import { useTelemetry } from '@/hooks/useTelemetry'
+import { api } from '@/lib/api'
 import { useData } from '@/store/DataProvider'
 import { cn, formatGb, formatMemory, formatSizeMb, formatTime, formatUptime, round, timeAgo } from '@/lib/utils'
 import type { Server, TelemetryRange } from '@/types'
@@ -38,6 +39,23 @@ export function OverviewTab({ server }: { server: Server }) {
   const node = data.nodes.find((item) => item.id === server.nodeId)
   const location = node ? data.locations.find((item) => item.id === node.locationId) : undefined
   const [range, setRange] = useState<'5' | '15' | '60'>('15')
+  const [tps, setTps] = useState<{ available: boolean; reason?: string; tps?: { oneMin?: number; fiveMin?: number; fifteenMin?: number }; mspt?: { fiveSec?: number; oneMin?: number; fiveMin?: number } } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    const load = async () => {
+      if (document.hidden) return
+      try {
+        const res = await api<any>(`/servers/${server.id}/tps`)
+        if (!cancelled) setTps(res)
+      } catch {
+        if (!cancelled) setTps({ available: false, reason: 'Could not read TPS.' })
+      }
+    }
+    void load()
+    const timer = window.setInterval(() => void load(), 15000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [server.id])
 
   const config = useMemo(() => serverTelemetryConfig(server), [server])
   const telemetry = useTelemetry(config)
@@ -203,13 +221,13 @@ export function OverviewTab({ server }: { server: Server }) {
         <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
             <dt className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">TPS</dt>
-            <dd className="mt-0.5 text-sm font-semibold text-foreground">N/A</dd>
-            <p className="mt-0.5 text-[10px] text-muted-foreground">Not collected by the agent yet.</p>
+            <dd className="mt-0.5 text-sm font-semibold text-foreground">{tps?.available ? (tps.tps?.oneMin ?? '—') : 'N/A'}</dd>
+            <p className="mt-0.5 text-[10px] text-muted-foreground">{tps?.available ? '1 min average' : (tps?.reason ?? 'Not collected yet.')}</p>
           </div>
           <div className="rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
             <dt className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">MSPT</dt>
-            <dd className="mt-0.5 text-sm font-semibold text-foreground">N/A</dd>
-            <p className="mt-0.5 text-[10px] text-muted-foreground">Not collected by the agent yet.</p>
+            <dd className="mt-0.5 text-sm font-semibold text-foreground">{tps?.available ? (tps.mspt?.fiveSec ?? '—') : 'N/A'}</dd>
+            <p className="mt-0.5 text-[10px] text-muted-foreground">{tps?.available ? 'ms per tick' : (tps?.reason ?? 'Not collected yet.')}</p>
           </div>
           <div className="rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
             <dt className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">Status</dt>
