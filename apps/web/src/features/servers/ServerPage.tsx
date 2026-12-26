@@ -7,6 +7,7 @@ import {
   Gauge,
   Globe,
   MapPin,
+  Network,
   Server as ServerIcon,
   Settings,
   ShieldAlert,
@@ -46,10 +47,21 @@ export function ServerPage() {
 
   const server = data.servers.find((item) => item.id === serverId)
 
-  // Load only the current server's detail data, not every server's data.
+  // Load only the current server's detail data, and keep its node status live.
   useEffect(() => {
     if (!serverId) return
     void refreshServer(serverId)
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refreshServer(serverId)
+    }, 10000)
+    const onVisible = () => {
+      if (!document.hidden) void refreshServer(serverId)
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [serverId, refreshServer])
 
   const rawTabParam = searchParams.get('tab')
@@ -73,6 +85,9 @@ export function ServerPage() {
     () => (node ? data.locations.find((item) => item.id === node.locationId) : undefined),
     [data.locations, node],
   )
+  const nodeOffline = Boolean(node && (node.status === 'offline' || node.status === 'reconnecting'))
+  const displayStatus: Server['status'] =
+    server?.status === 'offline' && !nodeOffline ? 'stopped' : server?.status ?? 'stopped'
 
   if (!server) {
     return (
@@ -155,7 +170,7 @@ export function ServerPage() {
           />
           <div className="absolute left-4 top-4 z-[2] flex flex-wrap items-center gap-2">
             <StatusBadge
-              status={server.status}
+              status={displayStatus}
               className="border-white/10 bg-[#070b0e]/65 text-white backdrop-blur-md [&[class*='chip-success']]:text-[#6df0b1] [&[class*='chip-warning']]:text-[#ffc56b] [&[class*='chip-danger']]:text-[#ff8a93]"
             />
             <span className="inline-flex h-[26px] items-center rounded-full border border-white/10 bg-[#070b0e]/65 px-2.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-white/85 backdrop-blur-md">

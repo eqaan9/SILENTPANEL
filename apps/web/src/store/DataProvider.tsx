@@ -234,6 +234,50 @@ function mapServerBase(raw: any): Server {
   } as Server;
 }
 
+function mapNode(n: any, locations: Location[]): Node {
+  const status: Node['status'] =
+    n.status === 'online'
+      ? 'online'
+      : n.status === 'pending'
+        ? 'pending'
+        : n.status === 'reconnecting'
+          ? 'reconnecting'
+          : 'offline';
+  const loc = locations.find((l) => l.code === n.location || l.name === n.location);
+  const metric = n.latestMetric;
+  return {
+    id: n.id,
+    name: n.name,
+    locationId: loc?.id || '',
+    status,
+    description: n.description || '',
+    cpuCores: Number(n.cpuCores) || 0,
+    memoryGb: Math.round(((Number(n.memoryMb) || 0) / 1024) * 10) / 10,
+    diskGb: Math.round(((Number(n.diskMb) || 0) / 1024) * 10) / 10,
+    diskType: n.diskType === 'ssd' ? 'ssd' : 'nvme',
+    cpuUsage: metric ? Number(metric.cpuPercent) || 0 : 0,
+    ramUsageGb: metric ? Math.round(((Number(metric.ramUsedMb) || 0) / 1024) * 100) / 100 : 0,
+    diskUsedGb: metric ? Number(metric.diskUsedGb) || 0 : 0,
+    connectionMode: n.connectionMode === 'direct' ? 'direct' : 'outbound',
+    enrollment: n.hasSecret || n.status === 'online' ? 'enrolled' : n.status === 'error' ? 'failed' : 'pending',
+    hostname: n.hostname || n.publicAddress || '',
+    bindAddress: n.privateAddress || '',
+    port: n.servicePort || 8443,
+    sftpAddress: n.sftpAddress || '',
+    sftpPort: n.sftpPort || 2022,
+    tls: n.tlsStatus === 'verified' ? 'verified' : n.hasSecret ? 'pending' : 'not-configured',
+    lastSeen: parseTime(n.lastHeartbeat, parseTime(n.createdAt, Date.now())),
+    createdAt: parseTime(n.createdAt, Date.now()),
+    agentVersion: n.agentVersion || '',
+    location: n.location || '',
+    serverCount: n._count?.servers ?? 0,
+    allocationCount: n._count?.allocations ?? 0,
+    hasMetric: Boolean(metric),
+    maintenance: Boolean(n.maintenance),
+    addressSuspect: Boolean(n.agentAddressSuspect),
+  } as Node;
+}
+
 function mapBackup(raw: any): Backup {
   const status: Backup['status'] =
     raw.status === 'completed' ? 'completed' : raw.status === 'failed' ? 'failed' : 'creating';
@@ -309,49 +353,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         serverCount: l.serverCount,
       })) as any;
 
-      const nodes: Node[] = nodesRaw.map((n: any) => {
-        const status: Node['status'] =
-          n.status === 'online'
-            ? 'online'
-            : n.status === 'pending'
-              ? 'pending'
-              : n.status === 'reconnecting'
-                ? 'reconnecting'
-                : 'offline';
-        const loc = locations.find((l) => l.code === n.location || l.name === n.location);
-        const metric = n.latestMetric;
-        return {
-          id: n.id,
-          name: n.name,
-          locationId: loc?.id || '',
-          status,
-          description: n.description || '',
-          cpuCores: Number(n.cpuCores) || 0,
-          memoryGb: Math.round(((Number(n.memoryMb) || 0) / 1024) * 10) / 10,
-          diskGb: Math.round(((Number(n.diskMb) || 0) / 1024) * 10) / 10,
-          diskType: n.diskType === 'ssd' ? 'ssd' : 'nvme',
-          cpuUsage: metric ? Number(metric.cpuPercent) || 0 : 0,
-          ramUsageGb: metric ? Math.round(((Number(metric.ramUsedMb) || 0) / 1024) * 100) / 100 : 0,
-          diskUsedGb: metric ? Number(metric.diskUsedGb) || 0 : 0,
-          connectionMode: n.connectionMode === 'direct' ? 'direct' : 'outbound',
-          enrollment: n.hasSecret || n.status === 'online' ? 'enrolled' : n.status === 'error' ? 'failed' : 'pending',
-          hostname: n.hostname || n.publicAddress || '',
-          bindAddress: n.privateAddress || '',
-          port: n.servicePort || 8443,
-          sftpAddress: n.sftpAddress || '',
-          sftpPort: n.sftpPort || 2022,
-          tls: n.tlsStatus === 'verified' ? 'verified' : n.hasSecret ? 'pending' : 'not-configured',
-          lastSeen: parseTime(n.lastHeartbeat, parseTime(n.createdAt, Date.now())),
-          createdAt: parseTime(n.createdAt, Date.now()),
-          agentVersion: n.agentVersion || '',
-          location: n.location || '',
-          serverCount: n._count?.servers ?? 0,
-          allocationCount: n._count?.allocations ?? 0,
-          hasMetric: Boolean(metric),
-          maintenance: Boolean(n.maintenance),
-          addressSuspect: Boolean(n.agentAddressSuspect),
-        } as Node;
-      });
+      const nodes: Node[] = nodesRaw.map((n: any) => mapNode(n, locations));
 
       const servers: Server[] = serversRaw.map(mapServerBase);
       // Detect node status transitions and notify the user.
@@ -509,6 +511,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       api<any[]>(`/servers/${serverId}/subusers`).catch(() => null),
       api<any>(`/servers/${serverId}/players/overview`).catch(() => null),
     ]);
+    // Refresh the hosting node too so its online/offline status stays live.
+    const nodeRaw = serverRaw?.nodeId ? await api<any>(`/nodes/${serverRaw.nodeId}`).catch(() => null) : null;
     const backups = backupsRaw.map(mapBackup);
     const subusers: Subuser[] | null = subusersRaw
       ? subusersRaw.map((s: any) => ({
@@ -523,24 +527,32 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const players = playersRaw
       ? { online: Number(playersRaw.online) || 0, max: Number(playersRaw.max) || 0 }
       : null;
-    setState((prev) => ({
-      ...prev,
-      data: {
-        ...prev.data,
-        version: Date.now(),
-        servers: prev.data.servers.map((s) => {
-          if (s.id !== serverId) return s;
-          const base = serverRaw ? mapServerBase(serverRaw) : s;
-          return {
-            ...s,
-            ...base,
-            backups,
-            subusers: subusers ?? s.subusers,
-            players: players ?? s.players,
-          };
-        }),
-      },
-    }));
+    setState((prev) => {
+      const mappedNode = nodeRaw ? mapNode(nodeRaw, prev.data.locations) : null;
+      return {
+        ...prev,
+        data: {
+          ...prev.data,
+          version: Date.now(),
+          nodes: mappedNode
+            ? prev.data.nodes.some((n) => n.id === mappedNode.id)
+              ? prev.data.nodes.map((n) => (n.id === mappedNode.id ? mappedNode : n))
+              : [...prev.data.nodes, mappedNode]
+            : prev.data.nodes,
+          servers: prev.data.servers.map((s) => {
+            if (s.id !== serverId) return s;
+            const base = serverRaw ? mapServerBase(serverRaw) : s;
+            return {
+              ...s,
+              ...base,
+              backups,
+              subusers: subusers ?? s.subusers,
+              players: players ?? s.players,
+            };
+          }),
+        },
+      };
+    });
   }, []);
 
   const callApi = useMemo<DataContextValue['api']>(

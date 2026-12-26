@@ -64,9 +64,11 @@ export function OverviewTab({ server }: { server: Server }) {
     [totalPoints],
   )
 
-  const isStopped = server.status === 'stopped'
+  // Only report the node as unreachable when the node list says it is offline.
+  const nodeOffline = Boolean(node && (node.status === 'offline' || node.status === 'reconnecting'))
+  const isOffline = server.status === 'offline' && nodeOffline
+  const isStopped = server.status === 'stopped' || (server.status === 'offline' && !nodeOffline)
   const isStarting = server.status === 'starting'
-  const isOffline = server.status === 'offline'
   const isRunning = server.status === 'running'
 
   const displayCpu = isStopped ? 0 : telemetry.current.cpu

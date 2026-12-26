@@ -360,7 +360,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async syncRunning() {
-    const servers = await prisma.server.findMany({ where: { containerId: { not: null }, state: { in: ['running', 'starting', 'stopping'] } }, include: { node: true } });
+    // Also repair stale error/crashed states so a server recovers when its node is back online.
+    const servers = await prisma.server.findMany({ where: { containerId: { not: null }, state: { in: ['running', 'starting', 'stopping', 'error', 'crashed'] } }, include: { node: true } });
     for (const s of servers) {
       if (effectiveNodeStatus(s.node) !== 'online') continue;
       try {

@@ -16,9 +16,12 @@ interface ServerPowerControlsProps {
 }
 
 export function ServerPowerControls({ server, size = 'sm', showLabels = true, className }: ServerPowerControlsProps) {
-  const { api } = useData()
+  const { api, data } = useData()
   const toast = useToast()
   const [busy, setBusy] = useState<PowerAction | null>(null)
+  // Use the live node status from the polled node list, not the server state.
+  const node = data.nodes.find((item) => item.id === server.nodeId)
+  const nodeOffline = Boolean(node && (node.status === 'offline' || node.status === 'reconnecting'))
 
   const run = async (action: PowerAction) => {
     if (busy) return
@@ -41,7 +44,7 @@ export function ServerPowerControls({ server, size = 'sm', showLabels = true, cl
     }
   }
 
-  if (server.status === 'offline') {
+  if (nodeOffline) {
     return (
       <Button
         variant="secondary"
@@ -75,7 +78,7 @@ export function ServerPowerControls({ server, size = 'sm', showLabels = true, cl
     )
   }
 
-  if (server.status === 'stopped') {
+  if (server.status === 'stopped' || server.status === 'offline') {
     return (
       <Button
         variant="primary"
