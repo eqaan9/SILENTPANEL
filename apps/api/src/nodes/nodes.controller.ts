@@ -56,7 +56,7 @@ export class NodesController {
       }
     }
     const installer = process.env.INSTALLER_URL || 'https://raw.githubusercontent.com/eqaan9/SILENTPANEL/main/install.sh';
-    const address = node.connectionMode === 'direct' ? (node.publicAddress || '') : (node.publicAddress || '');
+    const address = node.publicAddress || node.hostname || '';
     const envParts = [
       `PANEL_URL=${apiBase}`,
       `ENROLLMENT_TOKEN=${token.token}`,

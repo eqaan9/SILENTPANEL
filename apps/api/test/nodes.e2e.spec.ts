@@ -67,6 +67,16 @@ describe('Node system e2e: enrollment, live status and reverse command channel',
     const tok: any = await tokRes.json();
     expect(tok.token).toBeTruthy();
 
+    // The installer previews the token to auto-detect node details.
+    const previewRes = await fetch(`${BASE}/enrollment/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tok.token }),
+    });
+    const preview: any = await previewRes.json();
+    expect(previewRes.status).toBe(201);
+    expect(preview).toMatchObject({ name: node.name, connectionMode: 'outbound', bound: true });
+
     const enrollRes = await fetch(`${BASE}/enrollment/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -91,6 +101,14 @@ describe('Node system e2e: enrollment, live status and reverse command channel',
     const summaryRes = await fetch(`${BASE}/enrollment/summary`);
     const summary: any = await summaryRes.json();
     expect(summary.online).toBeGreaterThanOrEqual(1);
+
+    // Older agents only send legacy heartbeats; this must keep working.
+    const hbRes = await fetch(`${BASE}/enrollment/heartbeat/${nodeId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret, agentVersion: '0.3.0' }),
+    });
+    expect([200, 201]).toContain(hbRes.status);
   });
 
   it('lets the agent poll for a queued command and post its result', async () => {

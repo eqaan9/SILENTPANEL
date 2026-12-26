@@ -191,6 +191,39 @@ normalize_panel_url() {
   printf '%s' "$url"
 }
 
+panel_preview() {
+  # panel_preview <panel_url> <token>
+  # Prints the JSON body. Returns 0 ok, 2 token rejected, 3 old panel, 1 other error.
+  local panel_url="$1" token="$2" body_file code payload
+  body_file="$(mktemp)"
+  payload="$(python3 -c 'import json,sys; print(json.dumps({"token": sys.argv[1]}))' "$token")"
+  code="$(curl -sk --max-time 12 -o "$body_file" -w '%{http_code}' -X POST "${panel_url}/enrollment/preview" \
+    -H 'Content-Type: application/json' --data-binary "$payload" 2>/dev/null || echo 000)"
+  cat "$body_file" 2>/dev/null || true
+  rm -f "$body_file"
+  case "$code" in
+    200|201) return 0 ;;
+    400|401|403) return 2 ;;
+    404|405) return 3 ;;
+    *) return 1 ;;
+  esac
+}
+
+preview_field() {
+  python3 -c 'import json,sys
+try:
+    d=json.loads(sys.argv[1])
+except Exception:
+    sys.exit(0)
+v=d.get(sys.argv[2])
+if v is None:
+    sys.exit(0)
+if isinstance(v,bool):
+    print("true" if v else "false")
+else:
+    print(v)' "$1" "$2" 2>/dev/null || true
+}
+
 run_node() {
   require_root
   ensure_supported_os
@@ -262,30 +295,86 @@ PY
 
   if [ -z "$enrollment_token" ]; then
     info "Enrollment token: generate it in the panel under Nodes -> Generate enrollment token."
+    info "Paste the token below. The installer detects the node details automatically."
     enrollment_token="$(ask_secret "Enrollment token (hidden)")"
   fi
   [ -n "$enrollment_token" ] || die "ENROLLMENT_TOKEN is required"
+
+  # Auto-detect node details from the enrollment token.
+  local preview_json="" preview_rc=0
+  preview_json="$(panel_preview "$panel_url" "$enrollment_token")" || preview_rc=$?
+  case "$preview_rc" in
+    0)
+      PANEL_API_NEW=1
+      local p_name p_mode p_loc p_addr p_enrolled
+      p_name="$(preview_field "$preview_json" name)"
+      p_mode="$(preview_field "$preview_json" connectionMode)"
+      p_loc="$(preview_field "$preview_json" location)"
+      p_addr="$(preview_field "$preview_json" publicAddress)"
+      p_enrolled="$(preview_field "$preview_json" alreadyEnrolled)"
+      [ -n "$p_name" ] && node_name="$p_name"
+      [ -n "$p_mode" ] && connection_mode="$p_mode"
+      [ -n "$p_loc" ] && node_location="$p_loc"
+      [ -n "$p_addr" ] && public_address="$p_addr"
+      ok "Enrollment token is valid"
+      if [ "$p_enrolled" = "true" ]; then
+        warn "This node was enrolled before. The agent will enroll again with the new token."
+      fi
+      ;;
+    2)
+      die "Enrollment token is invalid, expired or already used. Generate a new token in the panel and run the installer again."
+      ;;
+    3)
+      PANEL_API_NEW=0
+      err "The panel API at ${panel_url} is an old build. It has no node preview, status or command endpoint."
+      err "Update the PANEL VPS first:"
+      echo "  1. On the panel VPS run: sudo silentpanel update"
+      echo "  2. If that command is missing, run on the panel VPS:"
+      echo "     cd /opt/silentpanel && sudo git pull --ff-only origin main && sudo npm install && sudo npm run build && sudo systemctl restart silentpanel-api silentpanel-web"
+      echo "  3. In the panel, delete the old pending node and create a new enrollment token."
+      echo "  4. Run this node installer again with the new token."
+      if [ "$connection_mode" = "direct" ]; then
+        die "Stopped: direct nodes need the updated panel API."
+      fi
+      warn "Continuing in legacy mode: the node can show online with heartbeat, but remote server management needs the updated panel."
+      ;;
+    *)
+      PANEL_API_NEW=0
+      warn "Could not validate the enrollment token (panel API returned an error). Continuing with provided values."
+      ;;
+  esac
+
   if [ "$connection_mode" = "direct" ] && [ -z "$public_address" ]; then
-    public_address="$(ask "Public IP address of this node" "$(public_ip)")"
+    public_address="$(public_ip)"
+    [ -n "$public_address" ] || die "PUBLIC_ADDRESS is required for direct connection mode"
+    info "Detected public address: ${public_address}"
   fi
   if [ "$connection_mode" = "direct" ]; then
     [ -n "$public_address" ] || die "PUBLIC_ADDRESS is required for direct connection mode"
   fi
-  if can_prompt && [ -z "${NODE_NAME:-}" ]; then
-    node_name="$(ask "Node name" "$node_name")"
-  fi
+
+  local ram_total ram_avail disk_total disk_free ip_now
+  ram_total="$(free -m | awk '/^Mem:/{print $2}')"
+  ram_avail="$(free -m | awk '/^Mem:/{print $7}')"
+  disk_total="$(df -BG / | awk 'NR==2{gsub("G","",$2); print $2}')"
+  disk_free="$(df -BG / | awk 'NR==2{gsub("G","",$4); print $4}')"
+  ip_now="$(public_ip)"
 
   section "Summary"
-  echo "  Panel API URL   : ${panel_url}"
+  echo "  Panel API URL   : ${panel_url} ($([ "$PANEL_API_NEW" = "1" ] && echo "up to date" || echo "OLD - update needed"))"
   echo "  Node name       : ${node_name}"
   echo "  Connection mode : ${connection_mode}"
   echo "  Public address  : ${public_address:-not set (outbound)}"
-  echo "  Location        : ${node_location:-not set}"
+  echo "  Location        : ${node_location:-not set (set it in the panel)}"
+  echo "  Hostname        : $(hostname)"
+  echo "  OS              : $(os_summary)"
+  echo "  CPU             : $(cpu_cores) cores"
+  echo "  RAM             : ${ram_total:-?} MB total ($(( ${ram_total:-0} - ${ram_avail:-0} )) MB used)"
+  echo "  Disk            : ${disk_free:-?} GB free of ${disk_total:-?} GB"
+  echo "  Public IP       : ${ip_now:-unknown}"
   echo "  Installation    : ${APP_DIR}"
   echo "  Components      : Docker Engine, Go toolchain (if needed), silentagent service"
-  if can_prompt; then
-    confirm "Start node installation now?" || { info "Cancelled."; return 0; }
-  fi
+  info "Starting node installation automatically."
 
   section "Installing node"
   install_base_packages
@@ -310,6 +399,11 @@ PY
   chmod 750 /etc/silentpanel
   chown "$SERVICE_USER:$SERVICE_USER" /var/lib/silentpanel-agent
   chmod 700 /var/lib/silentpanel-agent
+
+  # A fresh, validated token means a new enrollment: remove old node credentials.
+  if [ "${PANEL_API_NEW:-0}" = "1" ]; then
+    rm -f /var/lib/silentpanel-agent/agent.json
+  fi
 
   umask 027
   {
@@ -372,33 +466,40 @@ EOF
   fi
 
   # Verify the node shows up in the panel and report its status.
-  local _node_id
+  local _node_id _agent_secret
   _node_id="$(python3 -c 'import json; print(json.load(open("/var/lib/silentpanel-agent/agent.json")).get("nodeId",""))' 2>/dev/null || true)"
+  _agent_secret="$(python3 -c 'import json; print(json.load(open("/var/lib/silentpanel-agent/agent.json")).get("agentSecret",""))' 2>/dev/null || true)"
   if [ -n "$_node_id" ]; then
-    info "Verifying node status on panel (node ${_node_id})"
-    local _st="unknown" _http_code=""
-    for i in $(seq 1 15); do
-      _http_code="$(curl -sk --max-time 6 -o /tmp/sp_status.out -w '%{http_code}' "${panel_url}/enrollment/nodes/${_node_id}/status" 2>/dev/null)"
-      if [ "$_http_code" = "200" ]; then
-        _st="$(python3 -c 'import json; print(json.load(open("/tmp/sp_status.out")).get("status","unknown"))' 2>/dev/null || echo unknown)"
-      elif [ "$_http_code" = "404" ]; then
-        _st="unknown"
-        warn "Panel API does not expose the node status endpoint (older API build)."
-        break
+    if [ "${PANEL_API_NEW:-0}" = "1" ]; then
+      info "Verifying node status on panel (node ${_node_id})"
+      local _st="unknown" _http_code=""
+      for i in $(seq 1 15); do
+        _http_code="$(curl -sk --max-time 6 -o /tmp/sp_status.out -w '%{http_code}' "${panel_url}/enrollment/nodes/${_node_id}/status" 2>/dev/null)"
+        if [ "$_http_code" = "200" ]; then
+          _st="$(python3 -c 'import json; print(json.load(open("/tmp/sp_status.out")).get("status","unknown"))' 2>/dev/null || echo unknown)"
+        else
+          _st="unknown"
+        fi
+        echo "  attempt ${i}: ${_st} (HTTP ${_http_code})"
+        [ "$_st" = "online" ] && break
+        sleep 2
+      done
+      rm -f /tmp/sp_status.out
+      if [ "$_st" = "online" ]; then
+        ok "Node is online in the panel"
       else
-        _st="unknown"
+        warn "Node is not confirmed online yet (status: ${_st}). Check: curl -sk ${panel_url}/enrollment/nodes/${_node_id}/status"
       fi
-      echo "  attempt ${i}: ${_st} (HTTP ${_http_code})"
-      [ "$_st" = "online" ] && break
-      sleep 2
-    done
-    rm -f /tmp/sp_status.out
-    if [ "$_st" = "online" ]; then
-      ok "Node is online in the panel"
-    elif [ "$_http_code" = "404" ]; then
-      ok "Enrollment completed. Update the panel API, then the node will show online."
     else
-      warn "Node is not confirmed online yet (status: ${_st}). Check: curl -sk ${panel_url}/enrollment/nodes/${_node_id}/status"
+      info "Sending legacy heartbeat to the old panel API (node ${_node_id})"
+      if curl -fsSk --max-time 8 -X POST "${panel_url}/enrollment/heartbeat/${_node_id}" \
+        -H 'Content-Type: application/json' \
+        -d "{\"secret\":\"${_agent_secret}\",\"agentVersion\":\"0.3.0\"}" >/dev/null 2>&1; then
+        ok "Legacy heartbeat accepted. The node should now be online in the panel."
+      else
+        warn "Legacy heartbeat failed. Check the panel URL and node credentials."
+      fi
+      warn "Old panel API: outbound remote management starts working only after the panel is updated."
     fi
   fi
 
@@ -413,8 +514,15 @@ EOF
   if [ "$connection_mode" = "direct" ]; then
     echo "  Agent endpoint : http://${public_address}:8443 (authenticated by HMAC signature)"
   else
-    echo "  Agent endpoint : outbound enrollment and heartbeats only; open inbound port 8443 for remote server management"
+    echo "  Agent endpoint : outbound command channel (no inbound port needed)"
   fi
+  echo "  Connection mode: ${connection_mode}"
+  echo "  Location       : ${node_location:-not set}"
+  echo "  RAM            : ${ram_total:-?} MB"
   echo "  Node ID        : $(python3 -c 'import json; print(json.load(open("/var/lib/silentpanel-agent/agent.json")).get("nodeId",""))' 2>/dev/null || echo unknown)"
-  info "The node should now appear online in the panel. If it shows offline, check panel URL and network."
+  if [ "${PANEL_API_NEW:-0}" = "1" ]; then
+    info "The node should now appear online in the panel."
+  else
+    warn "Update the panel VPS with 'sudo silentpanel update', then create a new token and run this installer again."
+  fi
 }

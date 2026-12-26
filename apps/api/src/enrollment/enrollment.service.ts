@@ -36,6 +36,39 @@ export class EnrollmentService {
     return { id: rec.id, token: raw, expiresAt: rec.expiresAt, nodeId: targetNodeId };
   }
 
+  // Validate an enrollment token before installation and return the node
+  // settings that belong to it, so the installer can auto-detect the node
+  // name, connection mode, location and address from the pasted token.
+  async preview(rawToken: string) {
+    if (!rawToken) throw new BadRequestException('Enrollment token is required');
+    const hash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const rec = await prisma.enrollmentToken.findFirst({ where: { tokenHash: hash } });
+    if (!rec) throw new UnauthorizedException('Invalid enrollment token');
+    if (rec.usedAt) throw new UnauthorizedException('Token already used');
+    if (rec.expiresAt < new Date()) throw new UnauthorizedException('Token expired');
+    if (!rec.nodeId) {
+      return { valid: true, bound: false, name: null, location: null, connectionMode: 'outbound', publicAddress: null, hostname: null, servicePort: 8443, expiresAt: rec.expiresAt };
+    }
+    const node = await prisma.node.findUnique({
+      where: { id: rec.nodeId },
+      select: { id: true, name: true, location: true, connectionMode: true, publicAddress: true, hostname: true, servicePort: true, agentSecret: true },
+    });
+    if (!node) throw new UnauthorizedException('Enrollment node no longer exists');
+    return {
+      valid: true,
+      bound: true,
+      nodeId: node.id,
+      name: node.name,
+      location: node.location,
+      connectionMode: node.connectionMode || 'outbound',
+      publicAddress: node.publicAddress || node.hostname || null,
+      hostname: node.hostname,
+      servicePort: node.servicePort || 8443,
+      alreadyEnrolled: Boolean(node.agentSecret),
+      expiresAt: rec.expiresAt,
+    };
+  }
+
   async complete(rawToken: string, info: { name?: string; publicAddress?: string; hostname?: string; location?: string; agentVersion?: string }) {
     if (!rawToken) throw new UnauthorizedException('Invalid enrollment request');
     const hash = crypto.createHash('sha256').update(rawToken).digest('hex');

@@ -44,7 +44,32 @@ type commandResult struct {
 	Error    string `json:"error,omitempty"`
 }
 
+// Legacy heartbeat for panels built before the reverse command channel.
+// Both old and new panels accept POST /enrollment/heartbeat/:nodeId.
+func sendLegacyHeartbeat(info SystemInfo) error {
+	payload := map[string]any{
+		"secret":       creds.AgentSecret,
+		"agentVersion": agentVersion,
+		"hostname":     info.Hostname,
+	}
+	for k, v := range info.toMetrics() {
+		payload[k] = v
+	}
+	b, _ := json.Marshal(payload)
+	resp, err := panelHTTP.Post(panelURL+"/enrollment/heartbeat/"+creds.NodeID, "application/json", bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("%s %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
 func pollLoop(mux *http.ServeMux) {
+	legacyMode := false
 	for {
 		if creds.NodeID == "" || creds.AgentSecret == "" {
 			time.Sleep(3 * time.Second)
@@ -60,16 +85,39 @@ func pollLoop(mux *http.ServeMux) {
 		b, _ := json.Marshal(payload)
 		resp, err := panelHTTP.Post(panelURL+"/enrollment/poll/"+creds.NodeID, "application/json", bytes.NewReader(b))
 		if err != nil {
-			log.Println("panel poll error:", err)
+			if legacyMode {
+				log.Println("legacy heartbeat error:", err)
+			} else {
+				log.Println("panel poll error:", err)
+			}
 			time.Sleep(3 * time.Second)
 			continue
 		}
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized {
-			log.Println("panel poll rejected: node credentials are not valid; re-enroll this node")
+			log.Println("panel rejected node credentials: re-enroll this node")
 			time.Sleep(15 * time.Second)
 			continue
+		}
+		// Older panels do not have the poll endpoint. Keep the node online with
+		// the legacy heartbeat so it still works until the panel is updated.
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+			if !legacyMode {
+				legacyMode = true
+				log.Println("panel API is older: using legacy heartbeat; update the panel to enable outbound remote management")
+			}
+			if hbErr := sendLegacyHeartbeat(info); hbErr != nil {
+				log.Println("legacy heartbeat failed:", hbErr)
+				time.Sleep(5 * time.Second)
+			} else {
+				time.Sleep(10 * time.Second)
+			}
+			continue
+		}
+		if legacyMode {
+			legacyMode = false
+			log.Println("panel now supports the node command channel")
 		}
 		if resp.StatusCode >= 300 {
 			log.Printf("panel poll failed: %s %s", resp.Status, strings.TrimSpace(string(body)))

@@ -13,6 +13,11 @@ export class EnrollmentController {
     return this.svc.createToken(req.user.sub, body?.expiresInMinutes, body?.nodeId);
   }
 
+  @Post('preview')
+  preview(@Body() body: { token: string }) {
+    return this.svc.preview(body?.token);
+  }
+
   @Post('complete')
   complete(@Body() body: { token: string; name?: string; publicAddress?: string; hostname?: string; location?: string; agentVersion?: string }) {
     return this.svc.complete(body.token, body);
