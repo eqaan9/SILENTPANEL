@@ -70,6 +70,7 @@ export interface Node {
   allocationCount?: number
   hasMetric?: boolean
   maintenance?: boolean
+  addressSuspect?: boolean
 }
 
 export interface Backup {

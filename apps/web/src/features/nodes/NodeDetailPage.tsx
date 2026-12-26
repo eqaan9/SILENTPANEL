@@ -74,6 +74,14 @@ function NodeInfoPanel({ node, onEdit }: { node: Node; onEdit?: () => void }) {
     },
     { label: 'Connection mode', value: node.connectionMode === 'outbound' ? 'Outbound-only agent' : 'Direct connection' },
     { label: 'Node hostname / FQDN', value: node.hostname || 'Assigned at enrollment' },
+    ...(node.addressSuspect
+      ? [
+          {
+            label: 'Agent address',
+            value: <span className="text-warning">Not reachable directly. Commands use the outbound channel.</span>,
+          },
+        ]
+      : []),
     {
       label: 'Service bind address',
       value: node.bindAddress ? `${node.bindAddress}:${node.port}` : `Automatic · port ${node.port}`,
@@ -83,12 +91,12 @@ function NodeInfoPanel({ node, onEdit }: { node: Node; onEdit?: () => void }) {
       value: node.sftpAddress ? `${node.sftpAddress}:${node.sftpPort}` : 'Not configured',
     },
     {
-      label: 'TLS verification',
+      label: 'Agent transport',
       value:
-        node.tls === 'verified' ? (
+        node.enrollment === 'enrolled' ? (
           <span className="inline-flex items-center gap-1.5 text-success">
             <ShieldCheck className="size-3.5" aria-hidden="true" />
-            Verified
+            Signed HTTP (HMAC)
           </span>
         ) : (
           <span className="text-warning">Pending enrollment</span>
@@ -802,6 +810,13 @@ interface NodeForm {
   sftpPort: string
 }
 
+function isValidHostInput(value: string): boolean {
+  const host = value.trim().toLowerCase()
+  const isIPv4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && host.split('.').every((part) => Number(part) <= 255)
+  const isFqdn = /^(?=.{1,255}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)
+  return isIPv4 || isFqdn
+}
+
 function formFromNode(node: Node): NodeForm {
   return {
     name: node.name,
@@ -895,6 +910,9 @@ function NodeSettingsSection({ node, onDelete }: { node: Node; onDelete: () => v
       if (!Number.isInteger(sftpPort) || sftpPort < 1 || sftpPort > 65535) next.sftpPort = 'SFTP port must be between 1 and 65535.'
     }
     if (direct && !form.hostname.trim()) next.hostname = 'Direct connection needs a node hostname or FQDN.'
+    else if (form.hostname.trim() && !isValidHostInput(form.hostname)) {
+      next.hostname = 'Enter a valid IP address or FQDN, for example node-03.example.com.'
+    }
     return next
   }
 

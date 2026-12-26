@@ -4,6 +4,9 @@ import { effectiveNodeStatus } from '../nodes/node-status';
 import * as crypto from 'crypto';
 
 const DEFAULT_TIMEOUT_MS = 30000;
+// A direct call is only a fast path. If the node address does not answer in
+// this window, the panel falls back to the outbound command channel.
+const DIRECT_TIMEOUT_MS = 10000;
 // How long the panel waits for an outbound agent to pick up a queued command.
 // A live agent polls every few seconds, so a miss means the agent is not running.
 const PICKUP_TIMEOUT_MS = (() => {
@@ -44,7 +47,7 @@ export class AgentClientService {
     const nonce = crypto.randomBytes(16).toString('hex');
     const signature = this.sign(node.agentSecret, method, path, timestamp, nonce, bodyStr);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, DIRECT_TIMEOUT_MS));
     try {
       const res = await fetch(url, {
         method,
@@ -118,13 +121,41 @@ export class AgentClientService {
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const useDirect = node.connectionMode === 'direct' && Boolean(String(node.privateAddress || '').trim());
     if (useDirect) {
-      const res = await this.directFetch(node, upper, path, bodyStr, timeoutMs);
-      if (res.status < 200 || res.status >= 300) throw new Error(`Agent ${res.status}: ${res.text}`);
-      return res;
+      try {
+        const res = await this.directFetch(node, upper, path, bodyStr, timeoutMs);
+        if (res.status >= 200 && res.status < 300) {
+          if (node.agentAddressSuspect) void this.setAddressSuspect(node.id, false);
+          return res;
+        }
+        // A direct address can be behind a proxy that only speaks HTTPS (for
+        // example Cloudflare returns 400 for plain HTTP). Fall back to the
+        // outbound channel instead of failing the request.
+        return await this.fallbackOutbound(node, upper, path, bodyStr, timeoutMs, `Agent ${res.status}: ${res.text}`);
+      } catch (err: any) {
+        return await this.fallbackOutbound(node, upper, path, bodyStr, timeoutMs, err?.message ?? String(err));
+      }
     }
     // Outbound nodes must be online (fresh heartbeat/poll) before a command is queued.
     if (effectiveNodeStatus(node) !== 'online') throw new Error('Node is offline');
     return this.queueCommand(node, upper, path, bodyStr, timeoutMs);
+  }
+
+  private async setAddressSuspect(nodeId: string, suspect: boolean) {
+    await prisma.node.update({ where: { id: nodeId }, data: { agentAddressSuspect: suspect } }).catch(() => {});
+  }
+
+  // Direct mode failed (wrong address, firewall or HTTPS-only proxy). If the
+  // agent is alive on the outbound channel, use it and record that the direct
+  // address is not reachable.
+  private async fallbackOutbound(node: any, method: string, path: string, bodyStr: string, timeoutMs: number, directError: string): Promise<AgentResult> {
+    if (effectiveNodeStatus(node) !== 'online') throw new Error(directError);
+    try {
+      const res = await this.queueCommand(node, method, path, bodyStr, timeoutMs);
+      if (!node.agentAddressSuspect) void this.setAddressSuspect(node.id, true);
+      return res;
+    } catch (err: any) {
+      throw new Error(`${directError}; outbound channel failed: ${err?.message ?? err}`);
+    }
   }
 
   async request(nodeId: string, method: string, path: string, body?: any, opts?: { timeoutMs?: number }) {

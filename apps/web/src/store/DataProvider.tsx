@@ -348,6 +348,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           allocationCount: n._count?.allocations ?? 0,
           hasMetric: Boolean(metric),
           maintenance: Boolean(n.maintenance),
+          addressSuspect: Boolean(n.agentAddressSuspect),
         } as Node;
       });
 

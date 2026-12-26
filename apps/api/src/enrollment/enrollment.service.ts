@@ -1,7 +1,7 @@
 import { Injectable, UnauthorizedException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { prisma } from '../prisma';
 import * as crypto from 'crypto';
-import { effectiveNodeStatus, normalizeHostname } from '../nodes/node-status';
+import { effectiveNodeStatus, normalizeAgentHostname } from '../nodes/node-status';
 
 // How long one agent poll request waits for a pending command before returning.
 const POLL_HOLD_MS = (() => {
@@ -82,7 +82,7 @@ export class EnrollmentService {
     const reportedHostnameRaw = (info?.hostname || '').trim();
     let reportedHostname: string | null = null;
     if (reportedHostnameRaw) {
-      reportedHostname = normalizeHostname(reportedHostnameRaw);
+      reportedHostname = normalizeAgentHostname(reportedHostnameRaw);
       if (!reportedHostname) throw new BadRequestException('Invalid hostname reported by the agent');
     }
 
@@ -103,7 +103,9 @@ export class EnrollmentService {
         data: {
           publicAddress: existing.publicAddress || usableAddress || existing.hostname || null,
           privateAddress: address || null,
-          hostname: reportedHostname || existing.hostname,
+          // Keep the address configured in the panel; the OS hostname must not
+          // replace an operator-defined FQDN.
+          hostname: existing.hostname || reportedHostname,
           location: info.location || existing.location,
           agentVersion: info.agentVersion || existing.agentVersion,
           status: 'online',

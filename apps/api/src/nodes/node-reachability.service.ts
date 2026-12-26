@@ -41,10 +41,14 @@ export class NodeReachabilityService implements OnModuleInit, OnModuleDestroy {
     try {
       const res = await fetch(url, { signal: ctrl.signal });
       if (res.ok) {
-        // A live health response proves the agent process is up.
-        await prisma.node
-          .update({ where: { id: node.id }, data: { lastHeartbeat: new Date() } })
-          .catch(() => {});
+        // Only a real SilentAgent health answer proves the agent process is up.
+        // Any other 200 response (proxy page, unrelated service) is ignored.
+        const body: any = await res.json().catch(() => null);
+        if (body && body.service === 'SilentAgent') {
+          await prisma.node
+            .update({ where: { id: node.id }, data: { lastHeartbeat: new Date(), agentAddressSuspect: false } })
+            .catch(() => {});
+        }
       }
     } catch {
       // Unreachable from the panel (NAT/firewall) or agent down. Do not flip

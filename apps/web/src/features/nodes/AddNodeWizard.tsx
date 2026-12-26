@@ -170,6 +170,12 @@ export function AddNodeWizard({ open, onClose }: { open: boolean; onClose: () =>
       if (connectionMode === 'direct' && !hostname.trim()) {
         return 'Direct connection needs a node hostname or FQDN. Switch to outbound-only if the node has no public address.'
       }
+      if (hostname.trim()) {
+        const host = hostname.trim().toLowerCase()
+        const isIPv4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && host.split('.').every((part) => Number(part) <= 255)
+        const isFqdn = /^(?=.{1,255}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)
+        if (!isIPv4 && !isFqdn) return 'Enter a valid IP address or FQDN, for example node-03.example.com.'
+      }
       if (port.trim()) {
         const parsedPort = Number(port)
         if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
@@ -670,8 +676,8 @@ export function AddNodeWizard({ open, onClose }: { open: boolean; onClose: () =>
                             htmlFor={hostnameId}
                             hint={
                               isOutbound
-                                ? 'Optional. How the panel would reach this node if it ever switches to direct mode.'
-                                : 'Required for direct mode. Example: node-03.example.com'
+                                ? 'Optional. A valid IP address or FQDN. If the node has no inbound port, the panel uses the outbound channel.'
+                                : 'Required for direct mode. A valid IP address or FQDN, for example node-03.example.com'
                             }
                           >
                             <Input

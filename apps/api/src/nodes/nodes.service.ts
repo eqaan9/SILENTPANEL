@@ -93,10 +93,19 @@ export class NodesService {
       }
     }
     const mode = data.connectionMode ?? node.connectionMode;
-    // The panel form edits hostname only. Keep publicAddress in sync so status,
-    // install commands and enrollment use the latest address.
+    // The panel form edits hostname only. Keep publicAddress and the address the
+    // panel calls (privateAddress) in sync so status, install commands,
+    // enrollment and direct agent calls use the latest address.
     if (data.hostname !== undefined && input?.publicAddress === undefined) {
-      data.publicAddress = data.hostname || null;
+      const previous = node.publicAddress || node.hostname || null;
+      const nextAddress = data.hostname || null;
+      data.publicAddress = nextAddress;
+      if (input?.privateAddress === undefined && (!node.privateAddress || node.privateAddress === previous)) {
+        data.privateAddress = nextAddress;
+      }
+    }
+    if (data.hostname !== undefined || data.publicAddress !== undefined || data.privateAddress !== undefined) {
+      data.agentAddressSuspect = false;
     }
     const address = data.publicAddress ?? data.hostname ?? node.publicAddress ?? node.hostname;
     if (mode === 'direct' && !address) throw new BadRequestException('Public address or hostname is required for direct nodes');
