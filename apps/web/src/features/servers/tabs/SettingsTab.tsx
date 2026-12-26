@@ -10,6 +10,7 @@ import { api } from '@/lib/api'
 import { useData } from '@/store/DataProvider'
 import { useToast } from '@/store/ToastProvider'
 import { formatMemory } from '@/lib/utils'
+import { JOIN_INPUT_HINT, isValidHostAddress } from '@/lib/address'
 import type { Server } from '@/types'
 
 const MOTD_COLORS = [
@@ -190,7 +191,7 @@ export function SettingsTab({ server }: { server: Server }) {
     if (name.length < 2 || name.length > 48) next.name = 'Server name must be 2–48 characters.'
     const address = form.joinAddress.trim().toLowerCase()
     if (!address) next.joinAddress = 'Enter a join address.'
-    else if (!/^[a-z0-9.-]+(:\d{1,5})?$/.test(address)) next.joinAddress = 'Use a hostname or host:port, for example play.example.com:25565.'
+    else if (!isValidHostAddress(address)) next.joinAddress = JOIN_INPUT_HINT
     const lines = form.motd.split('\n')
     if (lines.length > 2) next.motd = 'The MOTD can have at most two lines.'
     else if (lines.some((line) => visibleLength(line) > 59)) next.motd = 'Keep each MOTD line to 59 visible characters.'
@@ -240,7 +241,7 @@ export function SettingsTab({ server }: { server: Server }) {
             <Field label="Server name" htmlFor={nameId} error={errors.name} required>
               <Input id={nameId} value={form.name} onChange={(event) => update('name', event.target.value)} invalid={Boolean(errors.name)} disabled={saving} />
             </Field>
-            <Field label="Join address" htmlFor={joinId} error={errors.joinAddress} hint="Address players use to connect. Keep the port if your allocation is not 25565." required>
+            <Field label="Join address" htmlFor={joinId} error={errors.joinAddress} hint={`${JOIN_INPUT_HINT} Keep the port if your allocation is not 25565.`} required>
               <Input id={joinId} value={form.joinAddress} onChange={(event) => update('joinAddress', event.target.value)} invalid={Boolean(errors.joinAddress)} disabled={saving} autoCapitalize="none" spellCheck={false} />
             </Field>
             <div className="sm:col-span-2">

@@ -364,7 +364,7 @@ export class PlayitService {
           severity: 'warning',
           title: 'PlayIt agent not installed',
           message: `No PlayIt agent is installed on node "${node?.name ?? ''}". The agent must run on the node that hosts Minecraft, not on the panel server.`,
-          action: `An administrator must open ${PLAYIT_SETUP_URL}, generate a Docker agent secret key, and install it in Admin → Infrastructure → Tunnels.`,
+          action: `Open ${PLAYIT_SETUP_URL}, generate a Docker agent secret key, then paste it in the server's Connectivity → Playit section and click Add agent.`,
         });
       }
       if (agent.status === 'claim_required') {
@@ -373,7 +373,7 @@ export class PlayitService {
           severity: 'warning',
           title: 'Account claim incomplete',
           message: 'The PlayIt agent is installed but has no secret key, so it cannot connect to your Playit account.',
-          action: `An administrator must open ${PLAYIT_SETUP_URL}, sign in, generate a Docker agent secret key, and paste it in Admin → Infrastructure → Tunnels.`,
+          action: `Open ${PLAYIT_SETUP_URL}, sign in, generate a Docker agent secret key, then paste it in the server's Connectivity → Playit section and click Add agent.`,
         });
       }
       if (agent.status === 'configuration_error') {

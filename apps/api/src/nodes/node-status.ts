@@ -43,21 +43,42 @@ function parseIPv4(value: string): boolean | null {
   if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) return null;
   const parts = value.split('.').map(Number);
   if (parts.some((p) => p < 0 || p > 255)) return false;
-  if (parts.every((p) => p === 0)) return false;
   return true;
 }
 
-// Operator input: only a valid IPv4 address or a dotted FQDN. Random words are
-// rejected, so a node address is always a real address.
+// Operator input: a name, a subdomain/FQDN or an IPv4 address. Single-label
+// names (for example "node-1") and wildcard bind IPv4 (0.0.0.0) are allowed.
 export function normalizeHostname(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const host = value.trim().toLowerCase();
-  if (!host || host.length > 255 || host === 'localhost' || host === '127.0.0.1' || host === '::1') return null;
+  let host = value.trim().toLowerCase();
+  if (!host) return null;
+  host = host.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
+  if (!host || host.length > 255 || /[\s@]/.test(host)) return null;
   const ip = parseIPv4(host);
   if (ip === true) return host;
   if (ip === false) return null;
-  if (!host.includes('.') || !HOSTNAME_PATTERN.test(host)) return null;
+  if (!HOSTNAME_PATTERN.test(host)) return null;
   return host;
+}
+
+// Address accepted by bind/allocation fields: a hostname, FQDN or IPv4 with an
+// optional port (for example 0.0.0.0, 0.0.0.0:19100 or play.example.com).
+export function normalizeHostAddress(value: unknown): { host: string; port?: number } | null {
+  if (typeof value !== 'string') return null;
+  let text = value.trim().toLowerCase();
+  if (!text) return null;
+  text = text.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  let port: number | undefined;
+  const match = text.match(/^(.*):(\d{1,5})$/);
+  if (match) {
+    text = match[1];
+    const parsed = Number(match[2]);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) return null;
+    port = parsed;
+  }
+  const host = normalizeHostname(text);
+  if (!host) return null;
+  return port ? { host, port } : { host };
 }
 
 // Hostname reported by the agent OS can be a single label (for example "vps-123").

@@ -52,6 +52,12 @@ export class TunnelsController {
     return this.svc.associate(id, c.userId, c.isAdmin, body);
   }
 
+  @Post('servers/:id/playit/agent/install')
+  installAgent(@Param('id') id: string, @Body() body: InstallPlayitAgentDto, @Req() req: any) {
+    const c = this.ctx(req);
+    return this.svc.installServerAgent(id, body.secretKey, c.userId, c.isAdmin);
+  }
+
   @Post('tunnels/:id/check')
   checkTunnel(@Param('id') id: string, @Req() req: any) {
     const c = this.ctx(req);

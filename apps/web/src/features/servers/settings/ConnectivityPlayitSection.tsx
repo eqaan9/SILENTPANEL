@@ -28,6 +28,8 @@ export function ConnectivityPlayitSection({ server, onUpdated }: { server: Serve
   const [localPort, setLocalPort] = useState('')
   const [tunnelName, setTunnelName] = useState('')
   const [removeTarget, setRemoveTarget] = useState<any | null>(null)
+  const [secretKey, setSecretKey] = useState('')
+  const [showAgentForm, setShowAgentForm] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -55,6 +57,25 @@ export function ConnectivityPlayitSection({ server, onUpdated }: { server: Serve
     } catch (cause) {
       toast.error('Could not change connection method', cause instanceof Error ? cause.message : 'Please try again.')
       await load()
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const installAgent = async () => {
+    if (!secretKey.trim()) {
+      toast.error('Secret key required', 'Open the Playit dashboard, create an agent, then paste its secret key here.')
+      return
+    }
+    setBusy('agent')
+    try {
+      await api(`/servers/${server.id}/playit/agent/install`, { method: 'POST', body: { secretKey: secretKey.trim() } })
+      toast.success('Playit agent added', 'The agent is installed on the node. Wait a few seconds, then refresh status.')
+      setSecretKey('')
+      setShowAgentForm(false)
+      await load()
+    } catch (cause) {
+      toast.error('Could not add Playit agent', cause instanceof Error ? cause.message : 'Please try again.')
     } finally {
       setBusy(null)
     }
@@ -251,9 +272,9 @@ export function ConnectivityPlayitSection({ server, onUpdated }: { server: Serve
       <section className="panel p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="section-title">PlayIt.gg guided setup</h2>
+            <h2 className="section-title">Playit connection setup</h2>
             <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">
-              This panel uses Playit's officially supported agent and tunnel approach. The Playit agent runs on your node; the public hostname and port come from your own Playit account. Tunnel creation in the Playit dashboard is manual because Playit does not offer automatic tunnel creation for this setup.
+              Add the Playit agent once for this node, then create a Minecraft Java tunnel in Playit and paste its public address below. Playit does not publish an API for automatic tunnel creation, so the dashboard opens for you to create it.
             </p>
           </div>
           <Chip tone={net.agent?.status === 'online' ? 'success' : net.agent?.status === 'connecting' ? 'warning' : 'danger'}>
@@ -261,21 +282,58 @@ export function ConnectivityPlayitSection({ server, onUpdated }: { server: Serve
           </Chip>
         </div>
 
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              if (net.setupUrl) window.open(net.setupUrl, '_blank', 'noopener,noreferrer')
+              setShowAgentForm(true)
+            }}
+          >
+            <ExternalLink className="size-3.5" aria-hidden="true" /> Add agent in Playit
+          </Button>
+          {net.tunnelsUrl ? (
+            <Button type="button" variant="secondary" size="sm" onClick={() => window.open(net.tunnelsUrl, '_blank', 'noopener,noreferrer')}>
+              <Globe className="size-3.5" aria-hidden="true" /> Create tunnel in Playit
+            </Button>
+          ) : null}
+        </div>
+
         {!net.agent || !['online', 'connecting'].includes(net.agent.status) ? (
           <div className="mt-4 flex flex-col gap-3 rounded-[var(--radius-control)] border border-warning/30 bg-warning/10 p-4 text-xs text-warning sm:flex-row sm:items-center sm:justify-between">
             <p className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              {net.agent?.lastError || 'The Playit agent on this node is not connected yet. A platform administrator must install or repair the Playit agent on the node before an owner can associate a tunnel.'}
+              {net.agent?.lastError || 'The Playit agent on this node is not connected yet. Click Add agent in Playit, create an agent, then paste its secret key below.'}
             </p>
             </div>
         ) : null}
 
-        <ol className="mt-4 grid gap-3 text-xs md:grid-cols-2 xl:grid-cols-4">
+        {showAgentForm || !net.agent || !['online', 'connecting'].includes(net.agent.status) ? (
+          <div className="mt-4 grid gap-3 rounded-[var(--radius-control)] border border-border bg-secondary/20 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <Field label="Playit agent secret key" hint="In the Playit dashboard, create a Docker agent and copy its secret key here. The key is stored encrypted and never shown again.">
+              <Input
+                type="password"
+                value={secretKey}
+                onChange={(event) => setSecretKey(event.target.value)}
+                placeholder="Paste agent secret key"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={busy !== null}
+              />
+            </Field>
+            <Button type="button" variant="primary" onClick={() => void installAgent()} loading={busy === 'agent'} disabled={busy !== null || !secretKey.trim()}>
+              Add agent
+            </Button>
+          </div>
+        ) : null}
+
+        <ol className="mt-4 grid gap-3 text-xs md:grid-cols-3">
           {[
-            { n: 1, title: 'Open your Playit account', text: 'Sign in at the official Playit dashboard and confirm the agent for this node is shown as connected.' },
-            { n: 2, title: 'Create a Java tunnel', text: `Create a Minecraft Java (TCP) tunnel in Playit with local target 127.0.0.1 and local port ${net.localPort ?? 'shown above'}.` },
-            { n: 3, title: 'Copy the public address', text: 'Copy the public hostname and public port from the tunnel detail page. Do not use Bedrock/NetherNet for this Java server.' },
-            { n: 4, title: 'Save the association here', text: 'Paste the public hostname and port below, save, and run Check status to verify the tunnel and server reachability.' },
+            { n: 1, title: 'Add the agent', text: 'Click Add agent in Playit, sign in, create a Docker agent and paste its secret key in the field above.' },
+            { n: 2, title: 'Create a Java tunnel', text: `Click Create tunnel in Playit. Choose Minecraft Java (TCP), local target 127.0.0.1 and local port ${net.localPort ?? 'shown above'}.` },
+            { n: 3, title: 'Paste the public address', text: 'Copy the public hostname and port from the tunnel page, paste them below, save and run Check status.' },
           ].map((step) => (
             <li key={step.n} className="rounded-[var(--radius-control)] border border-border bg-secondary/20 p-3.5">
               <span className="flex size-6 items-center justify-center rounded-full bg-primary/15 text-[11px] font-semibold text-primary">{step.n}</span>

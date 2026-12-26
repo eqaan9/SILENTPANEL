@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { prisma } from '../prisma';
-import { effectiveNodeStatus, normalizeHostname } from './node-status';
+import { effectiveNodeStatus, normalizeHostname, normalizeHostAddress } from './node-status';
 
 @Injectable()
 export class NodesService {
@@ -48,12 +48,17 @@ export class NodesService {
   async create(data: any) {
     if (!data?.name) throw new BadRequestException('Name is required');
     const mode = data.connectionMode === 'direct' ? 'direct' : 'outbound';
-    const publicAddress = (data.publicAddress || data.hostname || '').trim() || null;
     let hostname: string | null = null;
     if (data.hostname) {
       hostname = normalizeHostname(data.hostname);
-      if (!hostname) throw new BadRequestException('Invalid hostname or FQDN');
+      if (!hostname) throw new BadRequestException('Enter a valid name, subdomain or IPv4 address.');
     }
+    const publicAddress = (data.publicAddress || hostname || '').trim() || null;
+    const rawBind = String(data.privateAddress ?? '').trim();
+    const parsedBind = rawBind ? normalizeHostAddress(rawBind) : null;
+    if (rawBind && !parsedBind) throw new BadRequestException('Enter a valid bind address (name, subdomain, IPv4 or host:port).');
+    const privateAddress = parsedBind ? parsedBind.host : publicAddress;
+    const servicePort = parsedBind?.port ?? data.servicePort ?? 8443;
     if (mode === 'direct' && !publicAddress) throw new BadRequestException('Public address or hostname is required for direct nodes');
     const node = await prisma.node.create({
       data: {
@@ -62,7 +67,7 @@ export class NodesService {
         location: data.location,
         connectionMode: mode,
         publicAddress: publicAddress,
-        privateAddress: (data.privateAddress || '').trim() || publicAddress,
+        privateAddress: privateAddress,
         hostname,
         cpuCores: data.cpuCores ?? 0,
         memoryMb: data.memoryMb ?? 0,
@@ -70,7 +75,7 @@ export class NodesService {
         diskType: data.diskType || 'nvme',
         sftpAddress: data.sftpAddress || null,
         sftpPort: data.sftpPort ?? 2022,
-        servicePort: data.servicePort ?? 8443,
+        servicePort,
         status: 'pending',
       },
     });
@@ -88,8 +93,19 @@ export class NodesService {
         data.hostname = null;
       } else {
         const host = normalizeHostname(input.hostname);
-        if (!host) throw new BadRequestException('Invalid hostname or FQDN');
+        if (!host) throw new BadRequestException('Enter a valid name, subdomain or IPv4 address.');
         data.hostname = host;
+      }
+    }
+    if (input?.privateAddress !== undefined) {
+      const rawBind = String(input.privateAddress ?? '').trim();
+      if (!rawBind) {
+        data.privateAddress = null;
+      } else {
+        const parsedBind = normalizeHostAddress(rawBind);
+        if (!parsedBind) throw new BadRequestException('Enter a valid bind address (name, subdomain, IPv4 or host:port).');
+        data.privateAddress = parsedBind.host;
+        if (parsedBind.port && input.servicePort === undefined) data.servicePort = parsedBind.port;
       }
     }
     const mode = data.connectionMode ?? node.connectionMode;

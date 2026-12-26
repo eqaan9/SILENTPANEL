@@ -552,6 +552,14 @@ export class TunnelsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  async installServerAgent(serverId: string, secretKey: string, userId: string | undefined, isAdmin: boolean) {
+    const server = await this.loadServer(serverId, userId, isAdmin, true);
+    if (!server.node) throw new NotFoundException('Server has no hosting node');
+    const agent = await this.playit.installAgent(server.node.id, secretKey, userId);
+    const diagnostics = this.playit.buildDiagnostics({ node: server.node, nodeOnline: agent.nodeOnline, agent, live: null });
+    return { agent, diagnostics };
+  }
+
   async adminInstallAgent(nodeId: string, secretKey: string, userId?: string) {
     const agent = await this.playit.installAgent(nodeId, secretKey, userId);
     const node = await prisma.node.findUnique({ where: { id: nodeId } });

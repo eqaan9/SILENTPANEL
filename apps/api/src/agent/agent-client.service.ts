@@ -39,35 +39,62 @@ export class AgentClientService {
   }
 
   // Direct mode: the panel calls the agent's authenticated API on <address>:<servicePort>.
+  // The address may be behind an HTTPS reverse proxy (for example Cloudflare),
+  // so a plain-HTTP response from an HTTPS port is retried over HTTPS.
   private async directFetch(node: any, method: string, path: string, bodyStr: string, timeoutMs: number): Promise<AgentResult> {
-    const base = String(node.privateAddress || '').trim();
-    const port = Number(node.servicePort) || 8443;
-    const url = `http://${base}:${port}${path}`;
-    const timestamp = Date.now().toString();
-    const nonce = crypto.randomBytes(16).toString('hex');
-    const signature = this.sign(node.agentSecret, method, path, timestamp, nonce, bodyStr);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, DIRECT_TIMEOUT_MS));
-    try {
-      const res = await fetch(url, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Node-Id': node.id,
-          'X-Timestamp': timestamp,
-          'X-Nonce': nonce,
-          'X-Signature': signature,
-        },
-        body: method === 'GET' ? undefined : bodyStr || undefined,
-        signal: controller.signal,
-      });
-      const bytes = Buffer.from(await res.arrayBuffer());
-      return { status: res.status, bytes, text: bytes.toString('utf8') };
-    } catch (err: any) {
-      throw new Error(`Could not reach node agent at ${base}:${port}: ${err?.message ?? err}`);
-    } finally {
-      clearTimeout(timer);
+    const rawAddress = String(node.privateAddress || '').trim();
+    let explicitScheme: string | null = null;
+    let base = rawAddress;
+    if (/^https:\/\//i.test(base)) { explicitScheme = 'https'; base = base.replace(/^https:\/\//i, ''); }
+    else if (/^http:\/\//i.test(base)) { explicitScheme = 'http'; base = base.replace(/^http:\/\//i, ''); }
+    base = base.replace(/\/.*$/, '');
+    let port = Number(node.servicePort) || 8443;
+    const portMatch = base.match(/^(.*):(\d{1,5})$/);
+    if (portMatch && !base.includes(']')) {
+      base = portMatch[1];
+      const parsedPort = Number(portMatch[2]);
+      if (Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535) port = parsedPort;
     }
+    const tryFetch = async (scheme: string): Promise<AgentResult> => {
+      const url = `${scheme}://${base}:${port}${path}`;
+      const timestamp = Date.now().toString();
+      const nonce = crypto.randomBytes(16).toString('hex');
+      const signature = this.sign(node.agentSecret, method, path, timestamp, nonce, bodyStr);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, DIRECT_TIMEOUT_MS));
+      try {
+        const res = await fetch(url, {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Node-Id': node.id,
+            'X-Timestamp': timestamp,
+            'X-Nonce': nonce,
+            'X-Signature': signature,
+          },
+          body: method === 'GET' ? undefined : bodyStr || undefined,
+          signal: controller.signal,
+        });
+        const bytes = Buffer.from(await res.arrayBuffer());
+        return { status: res.status, bytes, text: bytes.toString('utf8') };
+      } catch (err: any) {
+        throw new Error(`Could not reach node agent at ${base}:${port}: ${err?.message ?? err}`);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const preferHttps = explicitScheme === 'https' || (!explicitScheme && String(node.tlsStatus || '').toLowerCase() === 'verified');
+    const first = preferHttps ? 'https' : 'http';
+    const second = first === 'https' ? 'http' : 'https';
+    const res = await tryFetch(first);
+    if (res.status >= 200 && res.status < 300) return res;
+    const httpsSignal = [301, 302, 307, 308].includes(res.status) || /plain HTTP request was sent to HTTPS port|https port/i.test(res.text);
+    if (first === 'http' && httpsSignal) {
+      const retry = await tryFetch(second);
+      if (retry.status >= 200 && retry.status < 300) return retry;
+      return retry;
+    }
+    return res;
   }
 
   // Outbound mode: the panel queues a command; the agent picks it up on its next
@@ -176,9 +203,30 @@ export class AgentClientService {
   health(nodeId: string) { return this.request(nodeId, 'GET', '/health', undefined, { timeoutMs: 15000 }); }
   system(nodeId: string) { return this.request(nodeId, 'GET', '/system', undefined, { timeoutMs: 15000 }); }
 
-  pullImage(nodeId: string, image: string) { return this.request(nodeId, 'POST', '/images/pull', { image }, { timeoutMs: 600000 }); }
-  volumeClean(nodeId: string, serverId: string, payload: { paths?: string[]; globs?: string[]; allExceptBackups?: boolean }) {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/volume/clean`, payload, { timeoutMs: 180000 });
+  // Older agents (before 0.4.0) do not have /images/pull, but their container
+  // create endpoint pulls the image itself. Treat that 404 as a skipped pull
+  // so Java/software changes still work on nodes that have not updated yet.
+  async pullImage(nodeId: string, image: string) {
+    try {
+      return await this.request(nodeId, 'POST', '/images/pull', { image }, { timeoutMs: 600000 });
+    } catch (err: any) {
+      const message = String(err?.message ?? err);
+      if (message.includes('Agent 404') && message.includes('404 page not found')) {
+        return { ok: true, skipped: true, reason: 'Node agent is older than 0.4.0; the image will be pulled during container creation.' };
+      }
+      throw err;
+    }
+  }
+  async volumeClean(nodeId: string, serverId: string, payload: { paths?: string[]; globs?: string[]; allExceptBackups?: boolean }) {
+    try {
+      return await this.request(nodeId, 'POST', `/servers/${serverId}/volume/clean`, payload, { timeoutMs: 180000 });
+    } catch (err: any) {
+      const message = String(err?.message ?? err);
+      if (message.includes('Agent 404') && message.includes('404 page not found')) {
+        throw new Error('Node agent is older than 0.4.0. Update silentagent on the node to use volume cleanup, reinstall and software changes.');
+      }
+      throw err;
+    }
   }
   createContainer(nodeId: string, payload: any) { return this.request(nodeId, 'POST', '/servers', payload, { timeoutMs: 300000 }); }
   startServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/start`, {}, { timeoutMs: 60000 }); }

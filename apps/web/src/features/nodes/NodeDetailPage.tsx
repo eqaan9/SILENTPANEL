@@ -39,6 +39,7 @@ import { StatCard } from '@/components/ui/stat-card'
 import { Tabs } from '@/components/ui/tabs'
 import { ServerPowerControls } from '@/features/servers/PowerControls'
 import { nodeAllocations, nodeLastSeenLabel, nodeTelemetryConfig, sleep } from '@/features/servers/server-utils'
+import { BIND_INPUT_HINT, HOST_INPUT_HINT, isValidHostAddress, isValidHostName } from '@/lib/address'
 import { NodeEnrollmentPanel } from '@/features/nodes/NodeEnrollmentPanel'
 import { NodeAllocationsPanel } from '@/features/nodes/NodeAllocationsPanel'
 import { useTelemetry } from '@/hooks/useTelemetry'
@@ -810,12 +811,6 @@ interface NodeForm {
   sftpPort: string
 }
 
-function isValidHostInput(value: string): boolean {
-  const host = value.trim().toLowerCase()
-  const isIPv4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && host.split('.').every((part) => Number(part) <= 255)
-  const isFqdn = /^(?=.{1,255}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)
-  return isIPv4 || isFqdn
-}
 
 function formFromNode(node: Node): NodeForm {
   return {
@@ -910,8 +905,11 @@ function NodeSettingsSection({ node, onDelete }: { node: Node; onDelete: () => v
       if (!Number.isInteger(sftpPort) || sftpPort < 1 || sftpPort > 65535) next.sftpPort = 'SFTP port must be between 1 and 65535.'
     }
     if (direct && !form.hostname.trim()) next.hostname = 'Direct connection needs a node hostname or FQDN.'
-    else if (form.hostname.trim() && !isValidHostInput(form.hostname)) {
-      next.hostname = 'Enter a valid IP address or FQDN, for example node-03.example.com.'
+    else if (form.hostname.trim() && !isValidHostName(form.hostname)) {
+      next.hostname = HOST_INPUT_HINT
+    }
+    if (form.bindAddress.trim() && !isValidHostAddress(form.bindAddress)) {
+      next.bindAddress = BIND_INPUT_HINT
     }
     return next
   }
@@ -1157,27 +1155,29 @@ function NodeSettingsSection({ node, onDelete }: { node: Node; onDelete: () => v
                 label="Node hostname / FQDN"
                 htmlFor={hostnameId}
                 error={errors.hostname}
-                hint={direct ? 'Required for direct connection. Example: node-03.example.com' : 'Optional in outbound-only mode.'}
+                hint={direct ? 'Required for direct connection. Name, subdomain or IPv4.' : 'Optional in outbound-only mode. Name, subdomain or IPv4.'}
               >
                 <Input
                   id={hostnameId}
                   value={form.hostname}
                   onChange={(event) => update('hostname', event.target.value)}
-                  placeholder="node-03.example.com"
+                  placeholder="node-03.example.com or 203.0.113.10"
                   invalid={Boolean(errors.hostname)}
                   disabled={saving}
                   spellCheck={false}
                   autoCapitalize="none"
                 />
               </Field>
-              <Field label="Service bind address" htmlFor={bindId} hint="Local address the agent listens on. Leave blank for automatic.">
+              <Field label="Service bind address" htmlFor={bindId} error={errors.bindAddress} hint={`${BIND_INPUT_HINT} Leave blank for automatic.`}>
                 <Input
                   id={bindId}
                   value={form.bindAddress}
                   onChange={(event) => update('bindAddress', event.target.value)}
-                  placeholder="10.24.0.20"
+                  placeholder="0.0.0.0 or 0.0.0.0:19100"
+                  invalid={Boolean(errors.bindAddress)}
                   disabled={saving}
                   spellCheck={false}
+                  autoCapitalize="none"
                   className={errors.form ? inputClass : undefined}
                 />
               </Field>

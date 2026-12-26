@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { prisma } from '../prisma';
+import { normalizeHostAddress } from '../nodes/node-status';
 
 @Injectable()
 export class AllocationsService {
@@ -42,14 +43,21 @@ export class AllocationsService {
     return prisma.allocation.update({ where: { id: alloc.id }, data: { ...(data.alias !== undefined ? { alias: data.alias } : {}) } });
   }
 
+  private normalizeAddress(ip: string): string {
+    const parsed = normalizeHostAddress(ip);
+    if (!parsed) throw new BadRequestException('Enter a valid address: a name, subdomain or IPv4 address.');
+    return parsed.host;
+  }
+
   async create(data: { nodeId: string; ip: string; port: number; alias?: string | null }) {
     const node = await prisma.node.findUnique({ where: { id: data.nodeId } });
     if (!node) throw new NotFoundException('Node not found');
+    const ip = this.normalizeAddress(data.ip);
     const exists = await prisma.allocation.findUnique({
-      where: { nodeId_ip_port: { nodeId: data.nodeId, ip: data.ip, port: data.port } },
+      where: { nodeId_ip_port: { nodeId: data.nodeId, ip, port: data.port } },
     }).catch(() => null);
     if (exists) throw new ConflictException('Allocation already exists');
-    return prisma.allocation.create({ data: { nodeId: data.nodeId, ip: data.ip, port: data.port, alias: data.alias ?? null } });
+    return prisma.allocation.create({ data: { nodeId: data.nodeId, ip, port: data.port, alias: data.alias ?? null } });
   }
 
   async createRange(data: { nodeId: string; ip: string; startPort: number; endPort: number; alias?: string | null }) {
@@ -57,17 +65,18 @@ export class AllocationsService {
     if (data.endPort - data.startPort > 1000) throw new BadRequestException('Range too large');
     const node = await prisma.node.findUnique({ where: { id: data.nodeId } });
     if (!node) throw new NotFoundException('Node not found');
+    const ip = this.normalizeAddress(data.ip);
     const ports: number[] = [];
     for (let p = data.startPort; p <= data.endPort; p++) ports.push(p);
     const existing = await prisma.allocation.findMany({
-      where: { nodeId: data.nodeId, ip: data.ip, port: { in: ports } },
+      where: { nodeId: data.nodeId, ip, port: { in: ports } },
       select: { port: true },
     });
     if (existing.length > 0) {
       throw new ConflictException(`Allocation already exists for port(s): ${existing.map((e) => e.port).join(', ')}`);
     }
     return prisma.$transaction(
-      ports.map((port) => prisma.allocation.create({ data: { nodeId: data.nodeId, ip: data.ip, port, alias: data.alias ?? null } })),
+      ports.map((port) => prisma.allocation.create({ data: { nodeId: data.nodeId, ip, port, alias: data.alias ?? null } })),
     );
   }
 

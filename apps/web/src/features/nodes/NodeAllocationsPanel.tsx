@@ -20,6 +20,7 @@ import { StatusBadge } from '@/components/ui/badges'
 import { useData } from '@/store/DataProvider'
 import { useToast } from '@/store/ToastProvider'
 import { cn } from '@/lib/utils'
+import { splitHostPort } from '@/lib/address'
 
 interface AllocationRow {
   id: string
@@ -52,7 +53,7 @@ interface AddFormState {
 })
 
 // 0.0.0.0 is a wildcard bind address, not a public join address.
-const ADDRESS_HINT = 'Enter the address this allocation binds to. Use 0.0.0.0 only when you want a wildcard bind; for a public join address use the node public IP or hostname.'
+const ADDRESS_HINT = 'Enter a name, subdomain, IPv4 or host:port (for example 0.0.0.0:19100). Use 0.0.0.0 only for a wildcard bind; for a public join address use the public IP or hostname.'
 
 function supportedAddresses(node: any): string[] {
   const out: string[] = []
@@ -136,13 +137,14 @@ export function NodeAllocationsPanel({ nodeId, returnTo, onPickAllocation }: { n
 
   const handleAdd = async () => {
     if (!nodeId || saving) return
-    const ip = addForm.ip.trim()
-    if (!ip) {
-      toast.error('Address required', 'Choose an address for this allocation.')
+    const parsedAddress = splitHostPort(addForm.ip)
+    if (!parsedAddress) {
+      toast.error('Invalid address', 'Enter a name, subdomain, IPv4 address, or host:port such as 0.0.0.0:19100.')
       return
     }
+    const ip = parsedAddress.host
     if (addForm.mode === 'single') {
-      const port = Number(addForm.port)
+      const port = Number(addForm.port) || parsedAddress.port || 0
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         toast.error('Invalid port', 'Enter a port between 1 and 65535.')
         return
@@ -416,7 +418,7 @@ export function NodeAllocationsPanel({ nodeId, returnTo, onPickAllocation }: { n
             </Select>
           </Field>
           <Field label="Address" hint={ADDRESS_HINT}>
-            <Input value={addForm.ip} onChange={(e) => setAddForm((f) => ({ ...f, ip: e.target.value }))} placeholder="203.0.113.10 or 0.0.0.0" spellCheck={false} autoCapitalize="none" />
+            <Input value={addForm.ip} onChange={(e) => setAddForm((f) => ({ ...f, ip: e.target.value }))} placeholder="203.0.113.10, play.example.com or 0.0.0.0:19100" spellCheck={false} autoCapitalize="none" />
           </Field>
           {addresses.length > 0 ? (
             <p className="text-[11px] text-muted-foreground">

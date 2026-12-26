@@ -27,6 +27,7 @@ import { CopyButton } from '@/components/ui/helpers'
 import { useData } from '@/store/DataProvider'
 import { useToast } from '@/store/ToastProvider'
 import { cn, formatGb, formatMemory, formatStorage } from '@/lib/utils'
+import { BIND_INPUT_HINT, HOST_INPUT_HINT, isValidHostAddress, isValidHostName } from '@/lib/address'
 import type { Node } from '@/types'
 
 const STEPS = [
@@ -170,11 +171,11 @@ export function AddNodeWizard({ open, onClose }: { open: boolean; onClose: () =>
       if (connectionMode === 'direct' && !hostname.trim()) {
         return 'Direct connection needs a node hostname or FQDN. Switch to outbound-only if the node has no public address.'
       }
-      if (hostname.trim()) {
-        const host = hostname.trim().toLowerCase()
-        const isIPv4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && host.split('.').every((part) => Number(part) <= 255)
-        const isFqdn = /^(?=.{1,255}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)
-        if (!isIPv4 && !isFqdn) return 'Enter a valid IP address or FQDN, for example node-03.example.com.'
+      if (hostname.trim() && !isValidHostName(hostname)) {
+        return HOST_INPUT_HINT
+      }
+      if (bindAddress.trim() && !isValidHostAddress(bindAddress)) {
+        return BIND_INPUT_HINT
       }
       if (port.trim()) {
         const parsedPort = Number(port)
@@ -676,8 +677,8 @@ export function AddNodeWizard({ open, onClose }: { open: boolean; onClose: () =>
                             htmlFor={hostnameId}
                             hint={
                               isOutbound
-                                ? 'Optional. A valid IP address or FQDN. If the node has no inbound port, the panel uses the outbound channel.'
-                                : 'Required for direct mode. A valid IP address or FQDN, for example node-03.example.com'
+                                ? 'Optional. A name, subdomain or IPv4 address. If the node has no inbound port, the panel uses the outbound channel.'
+                                : 'Required for direct mode. A name, subdomain or IPv4 address, for example node-03.example.com or 203.0.113.10'
                             }
                           >
                             <Input
@@ -687,7 +688,7 @@ export function AddNodeWizard({ open, onClose }: { open: boolean; onClose: () =>
                                 setHostname(event.target.value)
                                 setError(null)
                               }}
-                              placeholder="node-03.example.com"
+                              placeholder="node-03.example.com or 203.0.113.10"
                               spellCheck={false}
                               autoCapitalize="none"
                             />
@@ -695,13 +696,13 @@ export function AddNodeWizard({ open, onClose }: { open: boolean; onClose: () =>
                           <Field
                             label="Service bind address"
                             htmlFor={bindId}
-                            hint="Optional. The private address the agent should listen on, e.g. 10.24.0.20. Leave blank to let the agent decide."
+                            hint={`Optional. ${BIND_INPUT_HINT} Leave blank to let the agent decide.`}
                           >
                             <Input
                               id={bindId}
                               value={bindAddress}
                               onChange={(event) => setBindAddress(event.target.value)}
-                              placeholder="10.24.0.20"
+                              placeholder="0.0.0.0 or 0.0.0.0:19100"
                               spellCheck={false}
                             />
                           </Field>

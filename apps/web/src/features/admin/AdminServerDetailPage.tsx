@@ -28,6 +28,7 @@ import { Progress, usageTone } from '@/components/ui/progress'
 import { ServerPowerControls } from '@/features/servers/PowerControls'
 import { nodeAllocations } from '@/features/servers/server-utils'
 import { useData } from '@/store/DataProvider'
+import { JOIN_INPUT_HINT, isValidHostAddress } from '@/lib/address'
 import { useMinecraftVersions } from '@/hooks/useMinecraftVersions'
 import { useToast } from '@/store/ToastProvider'
 import {
@@ -176,8 +177,8 @@ export function AdminServerDetailPage() {
     if (name.length < 3 || name.length > 32) next.name = 'Server name must be 3–32 characters.'
     const address = form.joinAddress.trim().toLowerCase()
     if (!address) next.joinAddress = 'Enter a join address.'
-    else if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(address)) {
-      next.joinAddress = 'Use a valid address, for example yourserver.silentpanel.gg.'
+    else if (!isValidHostAddress(address)) {
+      next.joinAddress = JOIN_INPUT_HINT
     } else if (data.servers.some((item) => item.id !== server.id && item.joinAddress.toLowerCase() === address)) {
       next.joinAddress = 'That join address is already used by another server.'
     }
