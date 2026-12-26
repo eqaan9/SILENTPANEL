@@ -53,8 +53,6 @@ interface AdminServerForm {
   joinAddress: string
   ownerId: string
   nodeId: string
-  software: ServerSoftware
-  version: string
   memoryMb: number
   cpuCores: number
   diskGb: number
@@ -66,8 +64,6 @@ function formFromServer(server: Server): AdminServerForm {
     joinAddress: server.joinAddress,
     ownerId: server.ownerId,
     nodeId: server.nodeId,
-    software: server.software,
-    version: server.version,
     memoryMb: server.memoryMb,
     cpuCores: server.cpuCores,
     diskGb: server.diskGb,
@@ -84,8 +80,6 @@ export function AdminServerDetailPage() {
   const addressId = useId()
   const ownerId = useId()
   const nodeId = useId()
-  const softwareId = useId()
-  const versionId = useId()
   const memoryId = useId()
   const cpuId = useId()
   const diskId = useId()
@@ -96,8 +90,6 @@ export function AdminServerDetailPage() {
   const [errors, setErrors] = useState<Partial<Record<keyof AdminServerForm, string>> & { form?: string }>({})
   const [saving, setSaving] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
-  const [softwareForVersions, setSoftwareForVersions] = useState<ServerSoftware>(server?.software ?? 'Paper')
-  const { versions, loading: versionsLoading, error: versionsError, refresh: refreshVersions } = useMinecraftVersions(softwareForVersions, true)
 
   useEffect(() => {
     if (server) {
@@ -153,16 +145,6 @@ export function AdminServerDetailPage() {
     setErrors((current) => ({ ...current, [key]: undefined, form: undefined }))
   }
 
-  useEffect(() => {
-    if (versions.length > 0 && !versions.includes(form.version)) {
-      setForm((current) => ({ ...current, version: versions[0] }))
-    }
-  }, [versions, form.version])
-
-  useEffect(() => {
-    setSoftwareForVersions(form.software)
-  }, [form.software])
-
   const handleNodeChange = (nextNodeId: string) => {
     const nextNode = data.nodes.find((item) => item.id === nextNodeId)
     if (!nextNode) return
@@ -188,12 +170,6 @@ export function AdminServerDetailPage() {
     setErrors((current) => ({ ...current, nodeId: undefined, form: undefined }))
   }
 
-  const handleSoftware = (next: ServerSoftware) => {
-    setSoftwareForVersions(next)
-    setForm((current) => ({ ...current, software: next, version: '' }))
-    setErrors((current) => ({ ...current, software: undefined, version: undefined }))
-  }
-
   const validate = () => {
     const next: Partial<Record<keyof AdminServerForm, string>> = {}
     const name = form.name.trim()
@@ -210,7 +186,6 @@ export function AdminServerDetailPage() {
     else if (nodeChanged && selectedNode.status !== 'online') {
       next.nodeId = 'Servers can only be moved to an online node.'
     }
-    if (!form.version || (versions.length > 0 && !versions.includes(form.version))) next.version = versionsError || 'Choose a supported version.'
     if (allocation) {
       if (form.memoryMb > allocation.memoryFreeMb) next.memoryMb = 'Not enough free memory on this node.'
       if (form.cpuCores > allocation.cpuFree) next.cpuCores = 'Not enough free CPU on this node.'
@@ -232,8 +207,6 @@ export function AdminServerDetailPage() {
         joinAddress: form.joinAddress.trim().toLowerCase(),
         ownerId: form.ownerId,
         nodeId: form.nodeId,
-        software: form.software,
-        version: form.version,
         memoryMb: form.memoryMb,
         cpuCores: form.cpuCores,
         diskGb: form.diskGb,
@@ -450,42 +423,6 @@ export function AdminServerDetailPage() {
                   })}
                 </Select>
               </Field>
-              <div className="grid grid-cols-2 gap-4">
-                <Field label="Software" htmlFor={softwareId} error={errors.software}>
-                  <Select
-                    id={softwareId}
-                    value={form.software}
-                    onChange={(event) => handleSoftware(event.target.value as ServerSoftware)}
-                    disabled={saving}
-                  >
-                    {SOFTWARE_LIST.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="Version" htmlFor={versionId} error={errors.version} hint={versionsError ?? `${versions.length || '…'} versions from provider`}>
-                  <div className="flex gap-1.5">
-                    <Select
-                      id={versionId}
-                      value={form.version}
-                      onChange={(event) => update('version', event.target.value)}
-                      invalid={Boolean(errors.version)}
-                      disabled={saving || versionsLoading || versions.length === 0}
-                    >
-                      {versionsLoading ? <option value="">Loading versions…</option> : null}
-                      {!versionsLoading && versions.length === 0 ? <option value="">No versions available</option> : null}
-                      {versions.map((item) => (
-                        <option key={item} value={item}>
-                          {item}
-                        </option>
-                      ))}
-                    </Select>
-                    <Button type="button" variant="secondary" size="sm" onClick={() => void refreshVersions()} loading={versionsLoading} aria-label="Refresh versions">Refresh</Button>
-                  </div>
-                </Field>
-              </div>
             </div>
 
             {nodeChanged && selectedNode ? (

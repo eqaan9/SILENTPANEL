@@ -206,6 +206,10 @@ model Server {
   metrics          ServerMetric[]
   subusers         ServerSubuser[]
   tunnels          Tunnel[]
+  operations       ServerOperation[]
+  customDomain     ServerDomain?
+  aiConversations  AiConversation[]
+  aiActions        AiAction[]
 
   @@index([ownerId])
   @@index([nodeId])
@@ -590,6 +594,94 @@ model ServerMetric {
   recordedAt    DateTime @default(now())
 
   @@index([serverId, recordedAt])
+}
+
+// ---------- Server owner operations ----------
+
+model ServerOperation {
+  id          String    @id @default(cuid())
+  serverId    String
+  server      Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  type        String
+  status      String    @default("running")
+  step        String    @default("queued")
+  progress    Int       @default(0)
+  logs        Json?
+  result      Json?
+  error       String?
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([serverId, startedAt])
+}
+
+model ServerDomain {
+  id           String    @id @default(cuid())
+  serverId     String    @unique
+  server       Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  userId       String
+  hostname     String
+  zoneId       String?
+  zoneName     String?
+  recordType   String?
+  recordContent String?
+  recordId     String?
+  srvRecordId  String?
+  srvTarget    String?
+  proxied      Boolean   @default(false)
+  status       String    @default("pending")
+  joinable     Boolean   @default(false)
+  joinAddress  String?
+  lastError    String?
+  lastCheckedAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model AiConversation {
+  id        String      @id @default(cuid())
+  serverId  String
+  server    Server      @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  userId    String
+  title     String      @default("New conversation")
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  messages  AiMessage[]
+
+  @@index([serverId, userId])
+}
+
+model AiMessage {
+  id             String         @id @default(cuid())
+  conversationId String
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String
+  content        String
+  metadata       Json?
+  createdAt      DateTime       @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model AiAction {
+  id             String    @id @default(cuid())
+  serverId       String
+  server         Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  userId         String
+  conversationId String?
+  toolName       String
+  toolArgs       Json
+  summary        String
+  status         String    @default("pending")
+  result         Json?
+  error          String?
+  createdAt      DateTime  @default(now())
+  decidedAt      DateTime?
+  completedAt    DateTime?
+
+  @@index([serverId, status])
 }
 
 // ---------- Webhooks ----------

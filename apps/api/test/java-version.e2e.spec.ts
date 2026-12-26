@@ -64,7 +64,7 @@ describe('javaVersion serialization', () => {
     });
     expect(res.status).toBe(200);
     const body: any = await res.json();
-    expect(body.map((item: any) => item.id)).toEqual(['21']);
+    expect(body.map((item: any) => item.id)).toEqual(['21', '25']);
   });
 });
 

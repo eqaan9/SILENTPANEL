@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { lazy, Suspense, useEffect, useMemo } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   Archive,
@@ -7,15 +7,14 @@ import {
   Gauge,
   Globe,
   MapPin,
-  Network,
   Server as ServerIcon,
   Settings,
   ShieldAlert,
   Puzzle,
   Terminal,
   Users,
-  Globe,
   Sparkles,
+  Loader2,
 } from 'lucide-react'
 import { Tabs } from '@/components/ui/tabs'
 import { StatusBadge } from '@/components/ui/badges'
@@ -23,29 +22,44 @@ import { CopyButton, EmptyState } from '@/components/ui/helpers'
 import { buttonClasses } from '@/components/ui/button'
 import { ServerPowerControls } from '@/features/servers/PowerControls'
 import { OverviewTab } from '@/features/servers/tabs/OverviewTab'
-import { ConsoleTab } from '@/features/servers/tabs/ConsoleTab'
-import { FilesTab } from '@/features/servers/tabs/FilesTab'
-import { BackupsTab } from '@/features/servers/tabs/BackupsTab'
-import { SettingsTab } from '@/features/servers/tabs/SettingsTab'
-import { SubusersTab } from '@/features/servers/tabs/SubusersTab'
-import { PlayersTab } from '@/features/servers/tabs/PlayersTab'
-import { AddonsTab } from '@/features/servers/tabs/AddonsTab'
-import { NetworkTab } from '@/features/servers/tabs/NetworkTab'
-import { AiTab } from '@/features/servers/tabs/AiTab'
 import { useAuth } from '@/store/AuthProvider'
 import { useData } from '@/store/DataProvider'
 import { formatDate, formatMemory } from '@/lib/utils'
 
-const TAB_IDS = ['overview', 'console', 'files', 'backups', 'players', 'addons', 'network', 'ai', 'settings', 'subusers'] as const
+const ConsoleTab = lazy(() => import('@/features/servers/tabs/ConsoleTab').then((m) => ({ default: m.ConsoleTab })))
+const FilesTab = lazy(() => import('@/features/servers/tabs/FilesTab').then((m) => ({ default: m.FilesTab })))
+const BackupsTab = lazy(() => import('@/features/servers/tabs/BackupsTab').then((m) => ({ default: m.BackupsTab })))
+const SubusersTab = lazy(() => import('@/features/servers/tabs/SubusersTab').then((m) => ({ default: m.SubusersTab })))
+const PlayersTab = lazy(() => import('@/features/servers/tabs/PlayersTab').then((m) => ({ default: m.PlayersTab })))
+const AddonsTab = lazy(() => import('@/features/servers/tabs/AddonsTab').then((m) => ({ default: m.AddonsTab })))
+const AiTab = lazy(() => import('@/features/servers/tabs/AiTab').then((m) => ({ default: m.AiTab })))
+const ServerSettingsTab = lazy(() => import('@/features/servers/ServerSettingsTab').then((m) => ({ default: m.ServerSettingsTab })))
+
+const TAB_IDS = ['overview', 'console', 'files', 'backups', 'players', 'addons', 'ai', 'settings', 'subusers'] as const
 type TabId = (typeof TAB_IDS)[number]
 
 export function ServerPage() {
   const { serverId } = useParams<{ serverId: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuth()
-  const { data } = useData()
+  const { data, refreshServer } = useData()
 
   const server = data.servers.find((item) => item.id === serverId)
+
+  // Load only the current server's detail data, not every server's data.
+  useEffect(() => {
+    if (!serverId) return
+    void refreshServer(serverId)
+  }, [serverId, refreshServer])
+
+  const rawTabParam = searchParams.get('tab')
+  useEffect(() => {
+    if (rawTabParam !== 'network') return
+    const params = new URLSearchParams(searchParams)
+    params.set('tab', 'settings')
+    params.set('section', 'connectivity')
+    setSearchParams(params, { replace: true })
+  }, [rawTabParam, searchParams, setSearchParams])
 
   const canAccess = Boolean(
     server && user && (user.role === 'admin' || server.ownerId === user.id || server.subusers.some((sub) => sub.id === user.id)),
@@ -96,14 +110,19 @@ export function ServerPage() {
     )
   }
 
-  const rawTab = searchParams.get('tab') as TabId | null
-  const activeTab: TabId = rawTab && TAB_IDS.includes(rawTab) ? rawTab : 'overview'
+  const rawTab = rawTabParam as TabId | null
+  const activeTab: TabId = rawTabParam === 'network' ? 'settings' : rawTab && TAB_IDS.includes(rawTab) ? rawTab : 'overview'
 
   const setTab = (next: string) => {
     const params = new URLSearchParams(searchParams)
     if (next === 'overview') params.delete('tab')
     else params.set('tab', next)
+    if (next !== 'settings') params.delete('section')
     setSearchParams(params, { replace: true })
+  }
+
+  const refreshCurrentServer = async () => {
+    if (serverId) await refreshServer(serverId)
   }
 
   return (
@@ -207,24 +226,30 @@ export function ServerPage() {
             { id: 'backups', label: 'Backups', icon: <Archive />, count: server.backups.length },
             { id: 'players', label: 'Players', icon: <Users /> },
             { id: 'addons', label: 'Add-ons', icon: <Puzzle /> },
-            { id: 'network', label: 'Network', icon: <Globe /> },
-            { id: 'ai', label: 'AI', icon: <Sparkles /> },
+            { id: 'ai', label: 'AI Assistant', icon: <Sparkles /> },
             { id: 'settings', label: 'Settings', icon: <Settings /> },
             { id: 'subusers', label: 'Subusers', icon: <Users />, count: server.subusers.length },
           ]}
         />
       </div>
 
-      {activeTab === 'overview' ? <OverviewTab server={server} /> : null}
-      {activeTab === 'console' ? <ConsoleTab server={server} /> : null}
-      {activeTab === 'files' ? <FilesTab server={server} /> : null}
-      {activeTab === 'backups' ? <BackupsTab server={server} /> : null}
-      {activeTab === 'players' ? <PlayersTab server={server} /> : null}
-      {activeTab === 'addons' ? <AddonsTab server={server} /> : null}
-      {activeTab === 'network' ? <NetworkTab server={server} /> : null}
-      {activeTab === 'ai' ? <AiTab server={server} /> : null}
-      {activeTab === 'settings' ? <SettingsTab server={server} /> : null}
-      {activeTab === 'subusers' ? <SubusersTab server={server} /> : null}
+      <Suspense
+        fallback={
+          <div className="panel flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground" role="status">
+            <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" /> Loading section…
+          </div>
+        }
+      >
+        {activeTab === 'overview' ? <OverviewTab server={server} /> : null}
+        {activeTab === 'console' ? <ConsoleTab server={server} /> : null}
+        {activeTab === 'files' ? <FilesTab server={server} /> : null}
+        {activeTab === 'backups' ? <BackupsTab server={server} /> : null}
+        {activeTab === 'players' ? <PlayersTab server={server} /> : null}
+        {activeTab === 'addons' ? <AddonsTab server={server} /> : null}
+        {activeTab === 'ai' ? <AiTab server={server} /> : null}
+        {activeTab === 'settings' ? <ServerSettingsTab server={server} onUpdated={refreshCurrentServer} /> : null}
+        {activeTab === 'subusers' ? <SubusersTab server={server} /> : null}
+      </Suspense>
     </div>
   )
 }

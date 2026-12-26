@@ -78,7 +78,7 @@ function formFrom(server: Server) {
 }
 
 export function SettingsTab({ server }: { server: Server }) {
-  const { api: dataApi, refresh } = useData()
+  const { api: dataApi, refreshServer } = useData()
   const toast = useToast()
   const nameId = useId(), descId = useId(), joinId = useId(), motdId = useId(), javaId = useId()
   const iconInputRef = useRef<HTMLInputElement>(null)
@@ -161,7 +161,7 @@ export function SettingsTab({ server }: { server: Server }) {
       setIconUrl(res?.iconUrl ?? null)
       setRestartRequired(Boolean(res?.restartRequired))
       toast.success('Server icon updated', 'The 64x64 icon was written to server-icon.png. Restart the server to apply it.')
-      await refresh()
+      await refreshServer(server.id)
     } catch (cause) {
       toast.error('Icon upload failed', cause instanceof Error ? cause.message : 'Could not upload the icon.')
     } finally {
@@ -176,7 +176,7 @@ export function SettingsTab({ server }: { server: Server }) {
       setIconUrl(null)
       setRestartRequired(true)
       toast.success('Server icon removed', 'The icon was removed from the server.')
-      await refresh()
+      await refreshServer(server.id)
     } catch (cause) {
       toast.error('Could not remove icon', cause instanceof Error ? cause.message : 'Please try again.')
     } finally {

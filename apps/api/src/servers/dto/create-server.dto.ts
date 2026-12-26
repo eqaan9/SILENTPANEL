@@ -14,7 +14,7 @@ export class CreateServerDto {
   version!: string;
 
   @IsString()
-  @IsIn(['8', '11', '17', '21'])
+  @IsIn(['8', '11', '17', '21', '25'])
   javaVersion!: string;
 
   @IsInt()

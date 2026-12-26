@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException, ConflictException, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/common';
 import { prisma } from '../prisma';
 import { AgentClientService } from '../agent/agent-client.service';
+import { MinecraftService } from '../minecraft/minecraft.service';
 import { effectiveNodeStatus } from '../nodes/node-status';
 import * as crypto from 'crypto';
 
@@ -39,17 +40,55 @@ const SOFTWARE_TYPES: Record<string, string> = {
   purpur: 'PURPUR',
   fabric: 'FABRIC',
   forge: 'FORGE',
+  neoforge: 'NEOFORGE',
   vanilla: 'VANILLA',
   velocity: 'VELOCITY',
   waterfall: 'WATERFALL',
 };
+
+const ALLOWED_SOFTWARE = ['paper', 'spigot', 'purpur', 'fabric', 'forge', 'neoforge', 'vanilla', 'velocity', 'waterfall'];
+const BUILD_ENV: Record<string, string> = {
+  paper: 'PAPER_BUILD',
+  purpur: 'PURPUR_BUILD',
+  fabric: 'FABRIC_LOADER_VERSION',
+  forge: 'FORGE_VERSION',
+  neoforge: 'NEOFORGE_VERSION',
+};
+const SOFTWARE_CLEAN_PATHS = ['server.jar', 'libraries', 'versions', 'cache', '.itzg', 'fabric-server-launch.jar', 'run.sh', 'unix_args.txt'];
+const SOFTWARE_CLEAN_GLOBS = ['forge-*.jar', 'neoforge-*.jar', 'paper-*.jar', 'purpur-*.jar', 'quilt-server-launch.jar'];
+const CONFIG_CLEAN_PATHS = ['server.properties', 'bukkit.yml', 'spigot.yml', 'paper.yml', 'commands.yml', 'permissions.yml', 'help.yml', 'ops.json', 'whitelist.json', 'banned-ips.json', 'banned-players.json', 'config'];
+
+interface OpTracker {
+  id: string;
+  log: (message: string, progress?: number, step?: string, level?: 'info' | 'warn' | 'error') => Promise<void>;
+}
+
+interface OpLog { at: string; level: 'info' | 'warn' | 'error'; message: string }
+
+function compareVersions(a: string, b: string): number {
+  const pa = String(a).split('.').map((n) => Number(n) || 0);
+  const pb = String(b).split('.').map((n) => Number(n) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function softwareFamily(software: string): 'plugin' | 'mod' | 'vanilla' | 'proxy' {
+  const s = String(software).toLowerCase();
+  if (['paper', 'purpur', 'spigot'].includes(s)) return 'plugin';
+  if (['fabric', 'forge', 'neoforge'].includes(s)) return 'mod';
+  if (['velocity', 'waterfall'].includes(s)) return 'proxy';
+  return 'vanilla';
+}
 
 @Injectable()
 export class ServersService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ServersService.name);
   private timer?: NodeJS.Timeout;
 
-  constructor(private readonly agent: AgentClientService) {}
+  constructor(private readonly agent: AgentClientService, private readonly minecraft: MinecraftService) {}
 
   onModuleInit() {
     this.timer = setInterval(() => {
@@ -125,7 +164,6 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }) {
     const name = (data.name ?? '').trim();
     if (name.length < 2) throw new BadRequestException('Server name is too short');
-    const ALLOWED_SOFTWARE = ['paper', 'spigot', 'purpur', 'fabric', 'forge', 'vanilla', 'velocity', 'waterfall'];
     const software = (data.software ?? '').toLowerCase();
     if (!ALLOWED_SOFTWARE.includes(software)) throw new BadRequestException('Unsupported server software');
     const node = await prisma.node.findUnique({ where: { id: data.nodeId }, include: { servers: true } });
@@ -219,6 +257,9 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       const v = (props as any)[key];
       if (v !== undefined && v !== null) env.push(`${envName}=${String(v)}`);
     }
+    const sw = String(server.software).toLowerCase();
+    const build = (server.settings as any)?.build;
+    if (build && BUILD_ENV[sw]) env.push(`${BUILD_ENV[sw]}=${String(build)}`);
     return {
       serverId: server.id,
       image: `itzg/minecraft-server:java${server.javaVersion}`,
@@ -533,42 +574,361 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
-  async reinstall(id: string, userId: string, isAdmin: boolean, role: string, data?: { software?: string; version?: string; confirm?: boolean; backup?: boolean }) {
-    if (!data?.confirm) throw new BadRequestException('Confirmation is required to reinstall server software.');
-    const s = await this.get(id, userId, isAdmin, role);
-    const update: any = { state: 'installing', containerId: null, lastStateChange: new Date() };
-    if (data?.software) update.software = String(data.software).toLowerCase();
-    if (data?.version) update.version = String(data.version).trim();
-    await prisma.server.update({ where: { id }, data: update });
-
-    // Create a safety backup before touching the container (best effort).
-    if (data?.backup !== false && s.containerId) {
-      try {
-        const name = `pre-reinstall-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-        const b: any = await this.agent.backupCreate(s.nodeId, id, name);
-        await prisma.backup.create({
-          data: { serverId: id, name, size: BigInt(b?.size ?? 0), storage: 'local', location: b?.location ?? '', checksum: b?.checksum ?? null, status: 'completed', completedAt: new Date() },
-        }).catch(() => {});
-      } catch {}
+  private async createSafetyBackup(server: any, label: string, tracker: OpTracker) {
+    if (!server.containerId) {
+      await tracker.log('No container exists yet; skipping safety backup.', 18, 'backup');
+      return null;
     }
-
-    // Stop and remove the old container; the volume is preserved so world data survives.
-    if (s.containerId) {
-      try { await this.agent.stopServer(s.nodeId, id); } catch {}
-      try { await this.agent.removeServer(s.nodeId, id); } catch {}
-    }
-
-    const server = await this.get(id, userId, isAdmin, role);
     try {
-      const payload = await this.fullContainerPayload(server);
-      const res: any = await this.agent.createContainer(server.nodeId, payload);
-      if (!res?.containerId) throw new Error('Node did not return a container id');
-      await prisma.server.update({ where: { id }, data: { containerId: res.containerId, state: 'offline' } });
-      return this.get(id, userId, isAdmin, role);
+      const name = `${label}-${new Date().toISOString().replace(/[:.]/g, '-')}`.slice(0, 70);
+      await tracker.log(`Creating safety backup ${name}…`, 18, 'backup');
+      const b: any = await this.agent.backupCreate(server.nodeId, server.id, name);
+      const rec = await prisma.backup.create({
+        data: {
+          serverId: server.id, name, size: BigInt(Math.max(0, Math.round(Number(b?.size ?? 0)))), storage: 'local',
+          location: b?.location ?? '', checksum: b?.checksum ?? null, status: 'completed', completedAt: new Date(),
+        },
+      });
+      await tracker.log(`Backup completed (${rec.name}).`, 25, 'backup');
+      return rec;
     } catch (e: any) {
-      await prisma.server.update({ where: { id }, data: { state: 'error' } }).catch(() => {});
-      throw new BadRequestException(`Reinstall failed: ${e?.message ?? e}`);
+      throw new Error(`Safety backup failed; no changes were made: ${e?.message ?? e}`);
     }
+  }
+
+  private async createOperation(serverId: string, type: string, initialMessage: string): Promise<OpTracker> {
+    const logs: OpLog[] = [{ at: new Date().toISOString(), level: 'info', message: initialMessage }];
+    const op = await prisma.serverOperation.create({
+      data: { serverId, type, status: 'running', step: 'starting', progress: 5, logs: logs as any },
+    });
+    return {
+      id: op.id,
+      log: async (message, progress = 20, step = 'working', level = 'info') => {
+        logs.push({ at: new Date().toISOString(), level, message });
+        const safeLogs = logs.slice(-200);
+        await prisma.serverOperation.update({
+          where: { id: op.id },
+          data: { step, progress: Math.max(0, Math.min(99, progress)), logs: safeLogs as any },
+        }).catch(() => {});
+      },
+    };
+  }
+
+  private async finishOperation(id: string, status: 'succeeded' | 'failed', result?: any, error?: string, logs?: OpLog[]) {
+    await prisma.serverOperation.update({
+      where: { id },
+      data: {
+        status,
+        progress: status === 'succeeded' ? 100 : undefined,
+        step: status === 'succeeded' ? 'finished' : 'failed',
+        result: result ?? undefined,
+        error: error ? String(error).slice(0, 4000) : null,
+        completedAt: new Date(),
+        ...(logs ? { logs: logs.slice(-200) as any } : {}),
+      },
+    }).catch(() => {});
+  }
+
+  async listOperations(id: string, userId: string, isAdmin: boolean, role: string) {
+    await this.get(id, userId, isAdmin, role);
+    return prisma.serverOperation.findMany({ where: { serverId: id }, orderBy: { startedAt: 'desc' }, take: 25 });
+  }
+
+  async getOperation(id: string, opId: string, userId: string, isAdmin: boolean, role: string) {
+    await this.get(id, userId, isAdmin, role);
+    const op = await prisma.serverOperation.findFirst({ where: { id: opId, serverId: id } });
+    if (!op) throw new NotFoundException('Operation not found');
+    return op;
+  }
+
+  private async operationLogs(id: string): Promise<OpLog[]> {
+    const op = await prisma.serverOperation.findUnique({ where: { id } });
+    return Array.isArray(op?.logs) ? (op!.logs as unknown as OpLog[]) : [];
+  }
+
+  async softwareInfo(id: string, userId: string, isAdmin: boolean, role: string) {
+    const s = await this.get(id, userId, isAdmin, role);
+    const settings: any = s.settings ?? {};
+    const [plugins, mods] = await Promise.all([
+      prisma.installedPlugin.findMany({ where: { serverId: id }, select: { name: true } }),
+      prisma.installedMod.findMany({ where: { serverId: id }, select: { name: true } }),
+    ]);
+    return {
+      current: { software: s.software, version: s.version, javaVersion: s.javaVersion, build: settings.build ?? null },
+      software: this.minecraft.software(),
+      javaRuntimes: this.minecraft.javaRuntimes(s.software, s.version),
+      installed: { plugins: plugins.map((p) => p.name), mods: mods.map((m) => m.name) },
+      levelName: String((settings.properties ?? {}).levelName ?? 'world'),
+    };
+  }
+
+  async previewSoftwareChange(id: string, dto: { software?: string; version?: string; javaVersion?: string; build?: string }, userId: string, isAdmin: boolean, role: string) {
+    const s = await this.get(id, userId, isAdmin, role);
+    const targetSoftware = String(dto.software ?? s.software).toLowerCase();
+    const targetVersion = String(dto.version ?? s.version).trim();
+    return this.buildSoftwarePreview(s, targetSoftware, targetVersion, dto.javaVersion, dto.build);
+  }
+
+  private async buildSoftwarePreview(s: any, targetSoftware: string, targetVersion: string, requestedJava?: string, requestedBuild?: string) {
+    if (!ALLOWED_SOFTWARE.includes(targetSoftware)) throw new BadRequestException(`Unsupported server software: ${targetSoftware}`);
+    if (!/^[0-9][A-Za-z0-9._+-]{0,30}$/.test(targetVersion)) throw new BadRequestException('Enter a valid Minecraft version, for example 1.21.1.');
+    const [plugins, mods] = await Promise.all([
+      prisma.installedPlugin.findMany({ where: { serverId: s.id }, select: { name: true } }),
+      prisma.installedMod.findMany({ where: { serverId: s.id }, select: { name: true } }),
+    ]);
+    const warnings: string[] = [];
+    const currentVersion = String(s.version ?? '');
+    const currentSoftware = String(s.software ?? '').toLowerCase();
+    const downgrade = compareVersions(targetVersion, currentVersion) < 0;
+    if (downgrade) warnings.push(`Minecraft ${targetVersion} is older than the installed ${currentVersion}. World data may not load and can be damaged. A backup is recommended.`);
+    if (currentSoftware !== targetSoftware) warnings.push(`Software changes from ${currentSoftware} to ${targetSoftware}. Server binaries are replaced.`);
+    const fromFamily = softwareFamily(currentSoftware);
+    const toFamily = softwareFamily(targetSoftware);
+    if (fromFamily !== toFamily) {
+      if (plugins.length && toFamily !== 'plugin') warnings.push(`This server has ${plugins.length} installed plugin(s). ${targetSoftware} does not load Bukkit/Paper plugins; they stay in the files but will be ignored until you return to a plugin platform.`);
+      if (mods.length && toFamily !== 'mod') warnings.push(`This server has ${mods.length} installed mod(s). ${targetSoftware} does not load mods; they stay in the files but will be ignored until you return to a mod platform.`);
+    }
+    const runtimes = this.minecraft.javaRuntimes(targetSoftware, targetVersion);
+    const requiredJava = runtimes[0]?.requiredJava ?? this.minecraft.requiredJava(targetSoftware, targetVersion);
+    const compatible = runtimes.filter((r) => r.compatible);
+    const requested = requestedJava ?? String(s.javaVersion ?? '');
+    const requestedRuntime = runtimes.find((r) => r.id === requested);
+    if (!requestedRuntime || !requestedRuntime.compatible) {
+      warnings.push(`Java ${requested} is not compatible with ${targetSoftware} ${targetVersion}. Java ${requiredJava} or newer is required.`);
+    }
+    const pluginFamily = ['paper', 'purpur', 'spigot'].includes(targetSoftware);
+    if (pluginFamily && plugins.length) warnings.push('Check that every installed plugin supports this software and Minecraft version before you start the server.');
+    if ((toFamily === 'mod') && mods.length) warnings.push('Check that every installed mod supports this software and Minecraft version before you start the server. A mod loader mismatch can crash the server.');
+    const destructive = downgrade || (fromFamily !== toFamily && (plugins.length > 0 || mods.length > 0) || (currentSoftware !== targetSoftware && (plugins.length > 0 || mods.length > 0)));
+    return {
+      from: { software: currentSoftware, version: currentVersion, javaVersion: s.javaVersion, build: (s.settings as any)?.build ?? null },
+      to: {
+        software: targetSoftware, version: targetVersion,
+        javaVersion: requestedRuntime?.compatible ? requested : (compatible[0]?.id ?? null),
+        build: requestedBuild ?? null,
+      },
+      downgrade,
+      softwareChanged: currentSoftware !== targetSoftware,
+      requiredJava,
+      compatibleJava: compatible.map((r) => r.id),
+      javaCompatible: Boolean(requestedRuntime?.compatible),
+      image: compatible.length ? `itzg/minecraft-server:java${requestedRuntime?.compatible ? requested : compatible[0].id}` : null,
+      warnings,
+      requiresConfirmation: destructive,
+      installed: { plugins: plugins.length, mods: mods.length },
+      preserves: ['World files', 'Server configuration', 'Plugins and mods', 'Backups'],
+      replaces: ['Server software binaries and libraries'],
+    };
+  }
+
+  async changeSoftware(id: string, dto: { software?: string; version?: string; javaVersion?: string; build?: string; confirm?: boolean; backup?: boolean }, userId: string, isAdmin: boolean, role: string) {
+    const s = await this.canDo(id, userId, role, 'settings');
+    const targetSoftware = String(dto.software ?? s.software).toLowerCase();
+    const targetVersion = String(dto.version ?? s.version).trim();
+    if (!ALLOWED_SOFTWARE.includes(targetSoftware)) throw new BadRequestException(`Unsupported server software: ${targetSoftware}`);
+    if (!targetVersion || targetVersion.length > 40) throw new BadRequestException('A Minecraft version is required.');
+    const versions = await this.minecraft.versions(targetSoftware);
+    if (!versions.includes(targetVersion)) {
+      throw new BadRequestException(`${targetVersion} is not a supported ${targetSoftware} release. Choose a version from the supported releases list.`);
+    }
+    const preview = await this.buildSoftwarePreview(s, targetSoftware, targetVersion, dto.javaVersion, dto.build);
+    if (preview.requiresConfirmation && !dto.confirm) {
+      throw new BadRequestException(`Confirmation is required before changing this server: ${preview.warnings.join(' ')}`);
+    }
+    const targetJava = preview.javaCompatible ? String(dto.javaVersion ?? s.javaVersion) : preview.compatibleJava[0];
+    if (!targetJava) throw new BadRequestException('No compatible Java runtime is available for the selected version.');
+    const previous = { software: s.software, version: s.version, javaVersion: s.javaVersion, state: s.state, containerId: s.containerId, settings: s.settings as any };
+    const tracker = await this.createOperation(id, 'software', `Changing software to ${targetSoftware} ${targetVersion} (Java ${targetJava}).`);
+    const nextSettings = { ...(previous.settings ?? {}), ...(dto.build ? { build: String(dto.build).trim().slice(0, 80) } : { build: undefined }) };
+    // Run the real node work in the background; the owner follows progress by operation id.
+    void (async () => {
+      try {
+        if (dto.backup) await this.createSafetyBackup(s, 'pre-software-change', tracker);
+        await prisma.server.update({ where: { id }, data: { software: targetSoftware, version: targetVersion, javaVersion: targetJava, settings: nextSettings as any, state: 'installing', lastStateChange: new Date() } });
+        if (s.containerId) {
+          await tracker.log('Stopping the old server container…', 30, 'stop');
+          await this.agent.stopServer(s.nodeId, id).catch((e: any) => tracker.log(`Stop warning: ${e?.message ?? e}`, 32, 'stop', 'warn'));
+        }
+        await tracker.log('Removing old server software files (world, config and plugins/mods are kept)…', 40, 'clean');
+        await this.agent.volumeClean(s.nodeId, id, { paths: SOFTWARE_CLEAN_PATHS, globs: SOFTWARE_CLEAN_GLOBS }).catch((e: any) => {
+          if (s.containerId) throw e;
+          tracker.log(`Volume clean warning: ${e?.message ?? e}`, 42, 'clean', 'warn');
+        });
+        if (s.containerId) {
+          await tracker.log('Removing the old container (the persistent volume stays)…', 50, 'remove');
+          await this.agent.removeServer(s.nodeId, id).catch((e: any) => tracker.log(`Container remove warning: ${e?.message ?? e}`, 52, 'remove', 'warn'));
+        }
+        const image = this.minecraft.imageForJava(targetJava);
+        await tracker.log(`Pulling container image ${image}…`, 65, 'pull-image');
+        await this.agent.pullImage(s.nodeId, image);
+        await tracker.log('Image ready. Creating the new server container…', 80, 'create');
+        const updated = await prisma.server.findUnique({ where: { id } });
+        const payload = await this.fullContainerPayload(updated);
+        const res: any = await this.agent.createContainer(s.nodeId, payload);
+        if (!res?.containerId) throw new Error('Node did not return a container id');
+        await prisma.server.update({ where: { id }, data: { containerId: res.containerId, state: 'offline', lastStateChange: new Date() } });
+        await tracker.log(`Installed ${targetSoftware} ${targetVersion} on ${image}. Start the server to finish installation and load the new version.`, 99, 'finished');
+        const logs = await this.operationLogs(tracker.id);
+        await this.finishOperation(tracker.id, 'succeeded', { software: targetSoftware, version: targetVersion, javaVersion: targetJava, build: nextSettings.build ?? null, image, containerId: res.containerId }, undefined, logs);
+      } catch (e: any) {
+        await prisma.server.update({ where: { id }, data: { software: previous.software, version: previous.version, javaVersion: previous.javaVersion, settings: previous.settings as any, containerId: null, state: 'error', lastStateChange: new Date() } }).catch(() => {});
+        await tracker.log(`Software change failed: ${e?.message ?? e}`, 99, 'failed', 'error');
+        const logs = await this.operationLogs(tracker.id);
+        await this.finishOperation(tracker.id, 'failed', undefined, e?.message ?? String(e), logs);
+      }
+    })();
+    const operation = await prisma.serverOperation.findUnique({ where: { id: tracker.id } });
+    return { operationId: tracker.id, operation };
+  }
+
+  async javaInfo(id: string, userId: string, isAdmin: boolean, role: string) {
+    const s = await this.get(id, userId, isAdmin, role);
+    const runtimes = this.minecraft.javaRuntimes(s.software, s.version);
+    const current = runtimes.find((r) => r.id === s.javaVersion) ?? null;
+    return {
+      current: { javaVersion: s.javaVersion, image: `itzg/minecraft-server:java${s.javaVersion}`, compatible: Boolean(current?.compatible), requiredJava: runtimes[0]?.requiredJava ?? null },
+      software: { name: s.software, version: s.version },
+      runtimes,
+    };
+  }
+
+  async changeJava(id: string, dto: { javaVersion?: string; confirm?: boolean }, userId: string, isAdmin: boolean, role: string) {
+    const s = await this.canDo(id, userId, role, 'settings');
+    const targetJava = String(dto.javaVersion ?? '').trim();
+    const runtimes = this.minecraft.javaRuntimes(s.software, s.version);
+    const runtime = runtimes.find((r) => r.id === targetJava);
+    if (!runtime) throw new BadRequestException(`Unsupported Java runtime: ${targetJava || '(empty)'}. Supported runtimes: ${runtimes.map((r) => `Java ${r.id}`).join(', ')}.`);
+    if (!runtime.compatible) {
+      const compatible = runtimes.filter((r) => r.compatible).map((r) => r.id);
+      throw new BadRequestException(`Java ${targetJava} is not compatible with ${s.software} ${s.version}. Java ${runtime.requiredJava} or newer is required (compatible: ${compatible.map((v) => `Java ${v}`).join(', ')}).`);
+    }
+    if (targetJava === s.javaVersion && s.containerId) {
+      // Still allow an explicit runtime re-create to pull a missing image or refresh the container.
+    }
+    const image = this.minecraft.imageForJava(targetJava);
+    const previous = { javaVersion: s.javaVersion, state: s.state, containerId: s.containerId };
+    const tracker = await this.createOperation(id, 'java', `Switching Java runtime to Java ${targetJava} (${image}).`);
+    void (async () => {
+      try {
+        await prisma.server.update({ where: { id }, data: { javaVersion: targetJava, state: 'installing', lastStateChange: new Date() } });
+        if (s.containerId) {
+          await tracker.log('Stopping the current server container…', 25, 'stop');
+          await this.agent.stopServer(s.nodeId, id).catch((e: any) => tracker.log(`Stop warning: ${e?.message ?? e}`, 27, 'stop', 'warn'));
+          await tracker.log('Removing the old container. The persistent server volume is preserved…', 40, 'remove');
+          await this.agent.removeServer(s.nodeId, id).catch((e: any) => tracker.log(`Container remove warning: ${e?.message ?? e}`, 42, 'remove', 'warn'));
+        }
+        await tracker.log(`Pulling runtime image ${image} (skipped when already cached on the node)…`, 60, 'pull-image');
+        await this.agent.pullImage(s.nodeId, image);
+        await tracker.log('Image ready. Creating the container with Java ' + targetJava + '…', 80, 'create');
+        const updated = await prisma.server.findUnique({ where: { id } });
+        const payload = await this.fullContainerPayload(updated);
+        const res: any = await this.agent.createContainer(s.nodeId, payload);
+        if (!res?.containerId) throw new Error('Node did not return a container id');
+        await prisma.server.update({ where: { id }, data: { containerId: res.containerId, state: 'offline', lastStateChange: new Date() } });
+        await tracker.log(`Java ${targetJava} runtime updated. Server files were preserved. Start the server to use the new runtime.`, 99, 'finished');
+        const logs = await this.operationLogs(tracker.id);
+        await this.finishOperation(tracker.id, 'succeeded', { javaVersion: targetJava, image, containerId: res.containerId, preserved: ['World files', 'Configuration', 'Plugins and mods', 'Backups'] }, undefined, logs);
+      } catch (e: any) {
+        await prisma.server.update({ where: { id }, data: { javaVersion: previous.javaVersion, state: 'error', containerId: null, lastStateChange: new Date() } }).catch(() => {});
+        await tracker.log(`Java runtime update failed: ${e?.message ?? e}`, 99, 'failed', 'error');
+        const logs = await this.operationLogs(tracker.id);
+        await this.finishOperation(tracker.id, 'failed', undefined, e?.message ?? String(e), logs);
+      }
+    })();
+    const operation = await prisma.serverOperation.findUnique({ where: { id: tracker.id } });
+    return { operationId: tracker.id, operation };
+  }
+
+  async reinstall(id: string, userId: string, isAdmin: boolean, role: string, data?: { mode?: string; software?: string; version?: string; javaVersion?: string; build?: string; confirm?: boolean; backup?: boolean }) {
+    if (!data?.confirm) throw new BadRequestException('Explicit confirmation is required before reinstalling or resetting server files.');
+    const mode = String(data?.mode ?? 'software').toLowerCase();
+    if (!['software', 'config', 'world', 'full'].includes(mode)) throw new BadRequestException('Unsupported reinstall mode. Use software, config, world or full.');
+    const s = await this.canDo(id, userId, role, 'settings');
+    const targetSoftware = String(data?.software ?? s.software).toLowerCase();
+    const targetVersion = String(data?.version ?? s.version).trim();
+    if (!ALLOWED_SOFTWARE.includes(targetSoftware)) throw new BadRequestException(`Unsupported server software: ${targetSoftware}`);
+    if (!/^[0-9][A-Za-z0-9._+-]{0,30}$/.test(targetVersion)) throw new BadRequestException('A valid Minecraft version is required.');
+    if (mode === 'software' || targetSoftware !== s.software || targetVersion !== s.version) {
+      const versions = await this.minecraft.versions(targetSoftware);
+      if (!versions.includes(targetVersion)) throw new BadRequestException(`${targetVersion} is not a supported ${targetSoftware} release.`);
+    }
+    const preview = await this.buildSoftwarePreview(s, targetSoftware, targetVersion, data?.javaVersion, data?.build);
+    const targetJava = preview.javaCompatible ? String(data?.javaVersion ?? s.javaVersion) : preview.compatibleJava[0];
+    if (!targetJava) throw new BadRequestException('No compatible Java runtime is available for this server.');
+    const previous = { software: s.software, version: s.version, javaVersion: s.javaVersion, state: s.state, settings: s.settings as any };
+    const currentSettings: any = (s.settings as any) ?? {};
+    const nextSettings: any = { ...currentSettings };
+    let cleanPaths: string[] = [];
+    let cleanGlobs: string[] = [];
+    let allExceptBackups = false;
+    const levelName = String((currentSettings.properties ?? {}).levelName ?? 'world').replace(/[^A-Za-z0-9._-]/g, '');
+    if (mode === 'software') {
+      cleanPaths = [...SOFTWARE_CLEAN_PATHS];
+      cleanGlobs = [...SOFTWARE_CLEAN_GLOBS];
+      if (data?.build !== undefined) nextSettings.build = data.build ? String(data.build).trim().slice(0, 80) : undefined;
+    } else if (mode === 'config') {
+      cleanPaths = [...CONFIG_CLEAN_PATHS];
+      nextSettings.properties = { ...DEFAULT_PROPERTIES };
+    } else if (mode === 'world') {
+      cleanPaths = Array.from(new Set([levelName || 'world', `${levelName || 'world'}_nether`, `${levelName || 'world'}_the_end`, 'world', 'world_nether', 'world_the_end']));
+    } else if (mode === 'full') {
+      allExceptBackups = true;
+      nextSettings.properties = { ...DEFAULT_PROPERTIES };
+      nextSettings.build = undefined;
+      delete nextSettings.javaFlags;
+    }
+    const tracker = await this.createOperation(id, `reinstall:${mode}`, `Reinstall started (${mode}). ` + (mode === 'full' ? 'Backups and server identity are kept; world, config, software, plugins and mods are deleted.' : mode === 'world' ? 'World folders are deleted; config, plugins, mods and backups are kept.' : mode === 'config' ? 'Server configuration is reset; world, plugin/mods files and backups are kept.' : 'Server software files are reinstalled; world, config, plugins/mods and backups are kept.'));
+    void (async () => {
+      try {
+        if (data?.backup !== false) {
+          await this.createSafetyBackup(s, `pre-reinstall-${mode}`, tracker);
+        } else {
+          await tracker.log('No backup requested.', 18, 'backup');
+        }
+        await tracker.log('Stopping the current server container…', 30, 'stop');
+        if (s.containerId) await this.agent.stopServer(s.nodeId, id).catch((e: any) => tracker.log(`Stop warning: ${e?.message ?? e}`, 32, 'stop', 'warn'));
+        await prisma.server.update({
+          where: { id },
+          data: {
+            software: targetSoftware, version: targetVersion, javaVersion: targetJava, settings: nextSettings as any,
+            state: 'installing', lastStateChange: new Date(),
+          },
+        });
+        if (mode === 'full') {
+          await prisma.installedPlugin.deleteMany({ where: { serverId: id } }).catch(() => {});
+          await prisma.installedMod.deleteMany({ where: { serverId: id } }).catch(() => {});
+          await prisma.installedModpack.deleteMany({ where: { serverId: id } }).catch(() => {});
+        }
+        await tracker.log(mode === 'full' ? 'Cleaning the server volume (backups are protected)…' : 'Deleting selected server files…', 42, 'clean');
+        await this.agent.volumeClean(s.nodeId, id, { paths: cleanPaths, globs: cleanGlobs, allExceptBackups });
+        if (s.containerId) {
+          await tracker.log('Removing the old container. The persistent volume stays…', 55, 'remove');
+          await this.agent.removeServer(s.nodeId, id).catch((e: any) => tracker.log(`Container remove warning: ${e?.message ?? e}`, 57, 'remove', 'warn'));
+        }
+        const image = this.minecraft.imageForJava(targetJava);
+        await tracker.log(`Pulling container image ${image}…`, 68, 'pull-image');
+        await this.agent.pullImage(s.nodeId, image);
+        await tracker.log('Image ready. Creating a fresh server container…', 82, 'create');
+        const updated = await prisma.server.findUnique({ where: { id } });
+        const payload = await this.fullContainerPayload(updated);
+        const res: any = await this.agent.createContainer(s.nodeId, payload);
+        if (!res?.containerId) throw new Error('Node did not return a container id');
+        await prisma.server.update({ where: { id }, data: { containerId: res.containerId, state: 'offline', lastStateChange: new Date() } });
+        await tracker.log(`Reinstall (${mode}) complete. Start the server to finish installation.`, 99, 'finished');
+        const logs = await this.operationLogs(tracker.id);
+        await this.finishOperation(tracker.id, 'succeeded', {
+          mode, software: targetSoftware, version: targetVersion, javaVersion: targetJava, image, containerId: res.containerId,
+          kept: mode === 'full' ? ['Backups', 'Server identity, resources and network settings'] : mode === 'world' ? ['Configuration', 'Plugins and mods', 'Backups'] : mode === 'config' ? ['World files', 'Plugins and mods files', 'Backups'] : ['World files', 'Configuration', 'Plugins and mods', 'Backups'],
+        }, undefined, logs);
+      } catch (e: any) {
+        await prisma.server.update({ where: { id }, data: { software: previous.software, version: previous.version, javaVersion: previous.javaVersion, settings: previous.settings as any, containerId: null, state: 'error', lastStateChange: new Date() } }).catch(() => {});
+        await tracker.log(`Reinstall failed: ${e?.message ?? e}`, 99, 'failed', 'error');
+        const logs = await this.operationLogs(tracker.id);
+        await this.finishOperation(tracker.id, 'failed', undefined, e?.message ?? String(e), logs);
+      }
+    })();
+    const operation = await prisma.serverOperation.findUnique({ where: { id: tracker.id } });
+    return { operationId: tracker.id, operation };
   }
 
   async sendCommand(id: string, command: string, userId: string, isAdmin: boolean, role: string) {

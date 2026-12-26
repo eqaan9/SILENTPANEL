@@ -1,4 +1,4 @@
-export const JAVA_VERSIONS = ['8', '11', '17', '21'] as const;
+export const JAVA_VERSIONS = ['8', '11', '17', '21', '25'] as const;
 
 export function minJavaForMinecraftVersion(version: string): number {
   const parts = String(version ?? '')
@@ -7,7 +7,8 @@ export function minJavaForMinecraftVersion(version: string): number {
   const major = Number(parts[0]) || 1;
   const minor = Number(parts[1]) || 0;
   const patch = Number(parts[2]) || 0;
-  if (major > 1) return 21;
+  if (major > 1) return 25;
+  if (minor >= 22) return 25;
   if (minor >= 21) return 21;
   if (minor === 20 && patch >= 5) return 21;
   if (minor >= 17) return 17;

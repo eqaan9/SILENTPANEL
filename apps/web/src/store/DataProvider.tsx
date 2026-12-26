@@ -56,6 +56,7 @@ const SOFTWARE_MAP: Record<string, ServerSoftware> = {
   purpur: 'Purpur',
   fabric: 'Fabric',
   forge: 'Forge',
+  neoforge: 'NeoForge',
   vanilla: 'Vanilla',
   velocity: 'Paper',
   waterfall: 'Paper',
@@ -428,10 +429,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
         settingsMerged = mapSettings(adminSettingsRaw);
       }
 
-      setState({
-        data: { version: Date.now(), users, locations, nodes, servers, activity, notifications: [], settings: settingsMerged },
-        loading: false,
-        error: null,
+      setState((prev) => {
+        // Keep per-server details already loaded by the active server page.
+        const serversWithExtras = servers.map((server) => {
+          const old = prev.data.servers.find((item) => item.id === server.id);
+          if (!old) return server;
+          return {
+            ...server,
+            backups: old.backups,
+            subusers: old.subusers.length > 0 ? old.subusers : server.subusers,
+            players: old.players.online > 0 ? old.players : server.players,
+          };
+        });
+        return {
+          data: { version: Date.now(), users, locations, nodes, servers: serversWithExtras, activity, notifications: [], settings: settingsMerged },
+          loading: false,
+          error: null,
+        };
       });
     } catch (error: any) {
       setState((prev) => ({ ...prev, loading: false, error: error?.message || 'Could not load panel data' }));
@@ -467,8 +481,30 @@ export function DataProvider({ children }: { children: ReactNode }) {
     await loadAll();
   }, [loadAll]);
 
+  const mergeServer = useCallback((raw: any) => {
+    const mapped = mapServerBase(raw);
+    setState((prev) => ({
+      ...prev,
+      data: {
+        ...prev.data,
+        version: Date.now(),
+        servers: prev.data.servers.map((s) => {
+          if (s.id !== mapped.id) return s;
+          return {
+            ...mapped,
+            backups: s.backups,
+            subusers: s.subusers,
+            players: s.players,
+          };
+        }),
+      },
+    }));
+    return mapped;
+  }, []);
+
   const refreshServerDetail = useCallback(async (serverId: string) => {
-    const [backupsRaw, subusersRaw, playersRaw] = await Promise.all([
+    const [serverRaw, backupsRaw, subusersRaw, playersRaw] = await Promise.all([
+      api<any>(`/servers/${serverId}`).catch(() => null),
       api<any[]>(`/servers/${serverId}/backups`).catch(() => []),
       api<any[]>(`/servers/${serverId}/subusers`).catch(() => null),
       api<any>(`/servers/${serverId}/players/overview`).catch(() => null),
@@ -494,8 +530,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         version: Date.now(),
         servers: prev.data.servers.map((s) => {
           if (s.id !== serverId) return s;
+          const base = serverRaw ? mapServerBase(serverRaw) : s;
           return {
             ...s,
+            ...base,
             backups,
             subusers: subusers ?? s.subusers,
             players: players ?? s.players,
@@ -504,54 +542,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
     }));
   }, []);
-
-  // Refresh per-server backups/subusers/player counts after list load.
-  useEffect(() => {
-    if (!user) return;
-    const ids = state.data.servers.map((s) => s.id);
-    if (ids.length === 0) return;
-    let cancelled = false;
-    (async () => {
-      for (const id of ids) {
-        if (cancelled) break;
-        const [backupsRaw, subusersRaw, playersRaw] = await Promise.all([
-          api<any[]>(`/servers/${id}/backups`).catch(() => null),
-          api<any[]>(`/servers/${id}/subusers`).catch(() => null),
-          api<any>(`/servers/${id}/players/overview`).catch(() => null),
-        ]);
-        if (cancelled) break;
-        setState((prev) => ({
-          ...prev,
-          data: {
-            ...prev.data,
-            servers: prev.data.servers.map((s) => {
-              if (s.id !== id) return s;
-              return {
-                ...s,
-                backups: backupsRaw ? backupsRaw.map(mapBackup) : s.backups,
-                subusers: subusersRaw
-                  ? subusersRaw.map((sub: any) => ({
-                      id: sub.userId,
-                      username: sub.user?.username || sub.userId,
-                      email: sub.user?.email || '',
-                      roleLabel: deriveRoleLabel(mapPermissions(sub.permissions)),
-                      permissions: mapPermissions(sub.permissions),
-                      addedAt: parseTime(sub.createdAt, Date.now()),
-                    }))
-                  : s.subusers,
-                players: playersRaw
-                  ? { online: Number(playersRaw.online) || 0, max: Number(playersRaw.max) || 0 }
-                  : s.players,
-              };
-            }),
-          },
-        }));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [user, state.data.servers.length]);
 
   const callApi = useMemo<DataContextValue['api']>(
     () => ({
@@ -592,9 +582,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (patch.startup?.javaFlags !== undefined) body.javaFlags = patch.startup.javaFlags;
         if (patch.startup?.autoRestart !== undefined) body.autoRestart = patch.startup.autoRestart;
         if (patch.properties !== undefined) body.properties = patch.properties;
-        const raw = await api<any>(`/servers/${id}/settings`, { method: 'PATCH', body });
-        await refresh();
-        return mapServerBase(raw);
+        await api<any>(`/servers/${id}/settings`, { method: 'PATCH', body });
+        // Update only this server; do not refetch every server for one settings change.
+        const fresh = await api<any>(`/servers/${id}`).catch(() => null);
+        if (fresh) return mergeServer(fresh);
+        return mapServerBase({ id, ...body });
       },
       setServerStatus: async (id, status, options) => {
         if (status === 'running') {
@@ -623,18 +615,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
           method: 'POST',
           body: name ? { name } : {},
         });
-        await refresh();
         await refreshServerDetail(serverId);
         return mapBackup(raw);
       },
       restoreBackup: async (serverId, backupId) => {
         await api(`/servers/${serverId}/backups/${backupId}/restore`, { method: 'POST' });
-        await refresh();
         await refreshServerDetail(serverId);
       },
       deleteBackup: async (serverId, backupId) => {
         await api(`/servers/${serverId}/backups/${backupId}`, { method: 'DELETE' });
-        await refresh();
         await refreshServerDetail(serverId);
       },
       downloadBackup: async (serverId, backupId, name) => {
@@ -772,7 +761,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         // Notifications are derived from real activity; no server-side read state.
       },
     }),
-    [user, refresh, refreshServerDetail],
+    [user, refresh, refreshServerDetail, mergeServer],
   );
 
   const value = useMemo<DataContextValue>(

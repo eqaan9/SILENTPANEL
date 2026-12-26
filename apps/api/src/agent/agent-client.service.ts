@@ -176,6 +176,10 @@ export class AgentClientService {
   health(nodeId: string) { return this.request(nodeId, 'GET', '/health', undefined, { timeoutMs: 15000 }); }
   system(nodeId: string) { return this.request(nodeId, 'GET', '/system', undefined, { timeoutMs: 15000 }); }
 
+  pullImage(nodeId: string, image: string) { return this.request(nodeId, 'POST', '/images/pull', { image }, { timeoutMs: 600000 }); }
+  volumeClean(nodeId: string, serverId: string, payload: { paths?: string[]; globs?: string[]; allExceptBackups?: boolean }) {
+    return this.request(nodeId, 'POST', `/servers/${serverId}/volume/clean`, payload, { timeoutMs: 180000 });
+  }
   createContainer(nodeId: string, payload: any) { return this.request(nodeId, 'POST', '/servers', payload, { timeoutMs: 300000 }); }
   startServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/start`, {}, { timeoutMs: 60000 }); }
   stopServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/stop`, {}, { timeoutMs: 60000 }); }

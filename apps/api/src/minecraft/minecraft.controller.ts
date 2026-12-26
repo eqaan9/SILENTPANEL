@@ -18,6 +18,16 @@ export class MinecraftController {
     return this.svc.compatibleJavaVersions(software ?? '', version ?? '');
   }
 
+  @Get('java-runtimes')
+  javaRuntimes(@Query('software') software?: string, @Query('version') version?: string) {
+    return this.svc.javaRuntimes(software ?? '', version ?? '');
+  }
+
   @Get('versions')
   versions(@Query('software') software?: string) { return this.svc.versions(software); }
+
+  @Get('builds')
+  builds(@Query('software') software?: string, @Query('version') version?: string) {
+    return this.svc.builds(software, version);
+  }
 }

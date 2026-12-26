@@ -12,7 +12,7 @@ export type AppearanceMode = 'dark' | 'light'
 
 export type AnimationIntensity = 'subtle' | 'balanced' | 'expressive'
 
-export type ServerSoftware = 'Paper' | 'Purpur' | 'Fabric' | 'Forge' | 'Vanilla'
+export type ServerSoftware = 'Paper' | 'Purpur' | 'Fabric' | 'Forge' | 'NeoForge' | 'Vanilla'
 
 export type PermissionId =
   | 'console'
@@ -295,6 +295,7 @@ export const SOFTWARE_VERSIONS: Record<ServerSoftware, string[]> = {
   Purpur: ['1.21.4', '1.21.1', '1.20.6'],
   Fabric: ['1.21.4', '1.21.1', '1.20.6'],
   Forge: ['1.21.1', '1.20.6', '1.20.4'],
+  NeoForge: ['1.21.1', '1.20.6'],
   Vanilla: ['1.21.4', '1.21.1', '1.20.6'],
 }
 
@@ -303,13 +304,14 @@ export const SOFTWARE_META: Record<
   { tagline: string; recommended: boolean; tint: string }
 > = {
   Paper: { tagline: 'High-performance, plugin-friendly', recommended: true, tint: 'teal' },
-  Purpur: { tagline: 'Paper fork with deep customisation', recommended: false, tint: 'violet' },
+  Purpur: { tagline: 'Paper fork with customisation', recommended: false, tint: 'violet' },
   Fabric: { tagline: 'Lightweight, fast-updating mod loader', recommended: false, tint: 'amber' },
   Forge: { tagline: 'The classic modded ecosystem', recommended: false, tint: 'rose' },
+  NeoForge: { tagline: 'Modern Forge-compatible modding platform', recommended: false, tint: 'orange' },
   Vanilla: { tagline: 'Unmodified Minecraft, straight from Mojang', recommended: false, tint: 'slate' },
 }
 
-export const SOFTWARE_LIST: ServerSoftware[] = ['Paper', 'Purpur', 'Fabric', 'Forge', 'Vanilla']
+export const SOFTWARE_LIST: ServerSoftware[] = ['Paper', 'Purpur', 'Fabric', 'Forge', 'NeoForge', 'Vanilla']
 
 export const MEMORY_OPTIONS_MB = [2048, 4096, 6144, 8192, 12288, 16384]
 export const CPU_OPTIONS = [1, 2, 3, 4, 6, 8]

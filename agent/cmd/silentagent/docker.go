@@ -65,6 +65,126 @@ func ensureImage(ctx context.Context, ref string) error {
 	return err
 }
 
+func dockerPullImage(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Image string `json:"image"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Image) == "" {
+		http.Error(w, "image is required", http.StatusBadRequest)
+		return
+	}
+	if dockerClient == nil {
+		if err := initDocker(); err != nil {
+			http.Error(w, "docker unavailable: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+	}
+	ref := strings.TrimSpace(body.Image)
+	if err := ensureImage(context.Background(), ref); err != nil {
+		http.Error(w, "image pull: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "image": ref})
+}
+
+// dockerVolumeClean removes selected files from the server volume with a small
+// helper container. It works while the Minecraft container is stopped or
+// missing and never deletes the backup directory unless explicitly named.
+func dockerVolumeClean(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Paths            []string `json:"paths"`
+		Globs            []string `json:"globs"`
+		AllExceptBackups bool     `json:"allExceptBackups"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if dockerClient == nil {
+		if err := initDocker(); err != nil {
+			http.Error(w, "docker unavailable: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+	}
+	var script strings.Builder
+	script.WriteString("set -e\n")
+	if body.AllExceptBackups {
+		script.WriteString("find /data -mindepth 1 -maxdepth 1 ! -name .silentpanel-backups -exec rm -rf -- {} +\n")
+	}
+	clean := 0
+	for _, p := range body.Paths {
+		rel := strings.TrimSpace(p)
+		rel = strings.TrimPrefix(rel, "/")
+		if rel == "" || strings.Contains(rel, "..") || strings.ContainsAny(rel, " \t\r\n'\"`$;&|<>()") {
+			http.Error(w, "invalid clean path", http.StatusBadRequest)
+			return
+		}
+		if strings.HasPrefix(rel, ".silentpanel-backups") {
+			http.Error(w, "backup directory is protected", http.StatusBadRequest)
+			return
+		}
+		script.WriteString("rm -rf -- " + shellQuote("/data/"+rel) + "\n")
+		clean++
+	}
+	for _, g := range body.Globs {
+		pat := strings.TrimSpace(g)
+		if pat == "" || strings.Contains(pat, "/") || strings.Contains(pat, "..") || strings.ContainsAny(pat, " \t\r\n'\"`$;&|<>()") {
+			http.Error(w, "invalid clean glob", http.StatusBadRequest)
+			return
+		}
+		script.WriteString("find /data -maxdepth 1 -name " + shellQuote(pat) + " -exec rm -rf -- {} +\n")
+		clean++
+	}
+	if !body.AllExceptBackups && clean == 0 {
+		http.Error(w, "nothing to clean", http.StatusBadRequest)
+		return
+	}
+	ctx := context.Background()
+	if err := ensureImage(ctx, "alpine:3.19"); err != nil {
+		http.Error(w, "helper image pull: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	volumeName := "sp-data-" + id
+	if err := ensureVolume(volumeName); err != nil {
+		http.Error(w, "volume: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	cfg := &container.Config{
+		Image:  "alpine:3.19",
+		Cmd:    []string{"sh", "-c", script.String()},
+		Labels: map[string]string{"silentpanel.cleanup": id},
+	}
+	hostCfg := &container.HostConfig{
+		Binds:         []string{volumeName + ":/data"},
+		RestartPolicy: container.RestartPolicy{Name: "no"},
+	}
+	resp, err := dockerClient.ContainerCreate(ctx, cfg, hostCfg, nil, nil, "")
+	if err != nil {
+		http.Error(w, "helper create: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer dockerClient.ContainerRemove(ctx, resp.ID, container.RemoveOptions{Force: true})
+	if err := dockerClient.ContainerStart(ctx, resp.ID, container.StartOptions{}); err != nil {
+		http.Error(w, "helper start: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	statusCh, errCh := dockerClient.ContainerWait(ctx, resp.ID, container.WaitConditionNotRunning)
+	select {
+	case err := <-errCh:
+		if err != nil {
+			http.Error(w, "helper wait: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	case st := <-statusCh:
+		if st.StatusCode != 0 {
+			http.Error(w, fmt.Sprintf("clean failed (exit %d)", st.StatusCode), http.StatusInternalServerError)
+			return
+		}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"ok": true})
+}
+
 func dockerCreate(w http.ResponseWriter, r *http.Request) {
 	var req CreateServerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

@@ -14,7 +14,6 @@ const AdminOverviewPage = lazy(() => import('@/features/admin/AdminOverviewPage'
 const AdminServersPage = lazy(() => import('@/features/admin/AdminServersPage').then((m) => ({ default: m.AdminServersPage })))
 const AdminServerDetailPage = lazy(() => import('@/features/admin/AdminServerDetailPage').then((m) => ({ default: m.AdminServerDetailPage })))
 const AdminSettingsPage = lazy(() => import('@/features/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })))
-const AiChatPage = lazy(() => import('@/features/admin/AiChatPage').then((m) => ({ default: m.AiChatPage })))
 const NodesPage = lazy(() => import('@/features/nodes/NodesPage').then((m) => ({ default: m.NodesPage })))
 const NodeDetailPage = lazy(() => import('@/features/nodes/NodeDetailPage').then((m) => ({ default: m.NodeDetailPage })))
 const NodeInstallPage = lazy(() => import('@/features/nodes/NodeInstallPage').then((m) => ({ default: m.NodeInstallPage })))
@@ -158,7 +157,6 @@ function AppFrame() {
           <Route path="/admin/nodes/:nodeId/allocations" element={<NodeAllocationsPage />} />
           <Route path="/admin/users" element={<UsersPage />} />
           <Route path="/admin/settings" element={<AdminSettingsPage />} />
-          <Route path="/admin/ai" element={<AiChatPage />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />
