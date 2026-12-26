@@ -81,8 +81,9 @@ export function ConsoleTab({ server }: { server: Server }) {
       atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
     }
     el.addEventListener('scroll', onScroll, { passive: true })
+    onScroll()
     return () => el.removeEventListener('scroll', onScroll)
-  }, [])
+  }, [active])
 
   useEffect(() => {
     atBottomRef.current = true

@@ -101,8 +101,8 @@ export function AdminThemesPage() {
           <input className="field-input" placeholder="Slug" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} required />
           <input className="field-input" placeholder="Version" value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} required />
           <input className="field-input" placeholder="Author" value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} />
-          <input className="input md:col-span-2" placeholder="Preview URL" value={form.previewUrl} onChange={(e) => setForm({ ...form, previewUrl: e.target.value })} />
-          <textarea className="input md:col-span-2" rows={4} placeholder='Manifest JSON' value={form.manifest} onChange={(e) => setForm({ ...form, manifest: e.target.value })} />
+          <input className="field-input md:col-span-2" placeholder="Preview URL" value={form.previewUrl} onChange={(e) => setForm({ ...form, previewUrl: e.target.value })} />
+          <textarea className="field-input md:col-span-2" rows={4} placeholder='Manifest JSON' value={form.manifest} onChange={(e) => setForm({ ...form, manifest: e.target.value })} />
         </div>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={form.featured} onChange={(e) => setForm({ ...form, featured: e.target.checked })} />
