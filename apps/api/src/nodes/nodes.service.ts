@@ -1,25 +1,12 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { prisma } from '../prisma';
-
-const HEARTBEAT_TIMEOUT_MS = 120000;
+import { effectiveNodeStatus, normalizeHostname } from './node-status';
 
 @Injectable()
 export class NodesService {
-
-  private effectiveStatus(node: any) {
-    if (node.maintenance) return 'maintenance';
-    if (node.status === 'pending') return 'pending';
-    if (node.status === 'reconnecting') return 'reconnecting';
-    if (node.status === 'error') return 'error';
-    if (node.status === 'offline') return 'offline';
-    // Enrolled nodes are online while their heartbeat/probe is fresh.
-    if (node.agentSecret && node.lastHeartbeat && Date.now() - new Date(node.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS) return 'online';
-    return 'offline';
-  }
-
   private shape(node: any) {
     const { agentSecret, ...rest } = node;
-    return { ...rest, status: this.effectiveStatus(node), hasSecret: Boolean(agentSecret) };
+    return { ...rest, status: effectiveNodeStatus(node), hasSecret: Boolean(agentSecret) };
   }
 
   async list(userId?: string, isAdmin?: boolean, filters: { location?: string; status?: string } = {}) {
@@ -61,7 +48,12 @@ export class NodesService {
   async create(data: any) {
     if (!data?.name) throw new BadRequestException('Name is required');
     const mode = data.connectionMode === 'direct' ? 'direct' : 'outbound';
-    const publicAddress = data.publicAddress || data.hostname || null;
+    const publicAddress = (data.publicAddress || data.hostname || '').trim() || null;
+    let hostname: string | null = null;
+    if (data.hostname) {
+      hostname = normalizeHostname(data.hostname);
+      if (!hostname) throw new BadRequestException('Invalid hostname or FQDN');
+    }
     if (mode === 'direct' && !publicAddress) throw new BadRequestException('Public address or hostname is required for direct nodes');
     const node = await prisma.node.create({
       data: {
@@ -70,8 +62,8 @@ export class NodesService {
         location: data.location,
         connectionMode: mode,
         publicAddress: publicAddress,
-        privateAddress: data.privateAddress,
-        hostname: data.hostname || null,
+        privateAddress: (data.privateAddress || '').trim() || publicAddress,
+        hostname,
         cpuCores: data.cpuCores ?? 0,
         memoryMb: data.memoryMb ?? 0,
         diskMb: data.diskMb ?? 0,
@@ -91,6 +83,18 @@ export class NodesService {
     const allowed = ['name', 'description', 'location', 'connectionMode', 'maintenance', 'publicAddress', 'privateAddress', 'hostname', 'agentVersion', 'cpuCores', 'memoryMb', 'diskMb', 'diskType', 'sftpAddress', 'sftpPort', 'servicePort', 'tlsStatus'];
     const data: any = {};
     for (const k of allowed) if (input?.[k] !== undefined) data[k] = input[k];
+    if (input?.hostname !== undefined) {
+      if (input.hostname === '' || input.hostname === null) {
+        data.hostname = null;
+      } else {
+        const host = normalizeHostname(input.hostname);
+        if (!host) throw new BadRequestException('Invalid hostname or FQDN');
+        data.hostname = host;
+      }
+    }
+    const mode = data.connectionMode ?? node.connectionMode;
+    const address = data.publicAddress ?? data.hostname ?? node.publicAddress ?? node.hostname;
+    if (mode === 'direct' && !address) throw new BadRequestException('Public address or hostname is required for direct nodes');
     const updated = await prisma.node.update({ where: { id }, data });
     return this.shape(updated);
   }
@@ -106,15 +110,15 @@ export class NodesService {
   async maintenance(id: string, value: boolean) {
     const node = await prisma.node.findUnique({ where: { id } });
     if (!node) throw new NotFoundException('Node not found');
-    const updated = await prisma.node.update({ where: { id }, data: { maintenance: value, status: value ? 'maintenance' : this.effectiveStatus(node) } });
+    // Only the maintenance flag is stored. Effective status derives from it.
+    const updated = await prisma.node.update({ where: { id }, data: { maintenance: value } });
     return this.shape(updated);
   }
 
   async reconnect(id: string) {
     const node = await prisma.node.findUnique({ where: { id } });
     if (!node) throw new NotFoundException('Node not found');
-    const fresh = node.lastHeartbeat && Date.now() - node.lastHeartbeat.getTime() <= HEARTBEAT_TIMEOUT_MS;
-    return this.shape(await prisma.node.update({ where: { id }, data: { status: fresh ? 'online' : 'offline' } }));
+    return this.shape(node);
   }
 
   async health(id: string, userId?: string, isAdmin?: boolean, minutes?: number) {
@@ -141,7 +145,7 @@ export class NodesService {
     if (!node) throw new NotFoundException('Node not found');
     if (!isAdmin && userId) {
       const ownsServerOnNode = node.servers.some((server) => server.ownerId === userId);
-      const canDeployToNode = this.effectiveStatus(node) === 'online' && Boolean(node.agentSecret);
+      const canDeployToNode = effectiveNodeStatus(node) === 'online' && Boolean(node.agentSecret);
       if (!ownsServerOnNode && !canDeployToNode) {
         throw new ForbiddenException('Not allowed');
       }

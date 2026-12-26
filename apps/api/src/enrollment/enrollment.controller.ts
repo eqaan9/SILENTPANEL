@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
+import { Controller, Post, Get, Body, Param, UseGuards, Req } from '@nestjs/common';
 import { EnrollmentService } from './enrollment.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../auth/admin.guard';
@@ -14,7 +14,7 @@ export class EnrollmentController {
   }
 
   @Post('complete')
-  complete(@Body() body: { token: string; name: string; publicAddress: string; location?: string; agentVersion?: string }) {
+  complete(@Body() body: { token: string; name?: string; publicAddress?: string; hostname?: string; location?: string; agentVersion?: string }) {
     return this.svc.complete(body.token, body);
   }
 
@@ -28,8 +28,20 @@ export class EnrollmentController {
     return this.svc.nodeStatus(nodeId);
   }
 
+  // Agent heartbeat (kept for compatibility with older agents).
   @Post('heartbeat/:nodeId')
   heartbeat(@Param('nodeId') nodeId: string, @Body() body: any) {
     return this.svc.heartbeat(nodeId, body.secret, body.metrics ?? body);
+  }
+
+  // Agent poll + reverse command channel (outbound nodes).
+  @Post('poll/:nodeId')
+  poll(@Param('nodeId') nodeId: string, @Body() body: any) {
+    return this.svc.poll(nodeId, body?.secret, body ?? {});
+  }
+
+  @Post('results/:nodeId')
+  results(@Param('nodeId') nodeId: string, @Body() body: any) {
+    return this.svc.results(nodeId, body?.secret, body?.results ?? []);
   }
 }

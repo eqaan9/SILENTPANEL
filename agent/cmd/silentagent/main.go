@@ -8,13 +8,14 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
 var (
-	panelURL        = os.Getenv("PANEL_URL")
+	panelURL        string
 	enrollmentToken = os.Getenv("ENROLLMENT_TOKEN")
-	agentVersion    = "0.2.0"
+	agentVersion    = "0.3.0"
 	creds           Creds
 	secretProvider  = func() string { return creds.AgentSecret }
 )
@@ -43,14 +44,15 @@ func enroll() error {
 		delete(body, "publicAddress")
 	}
 	b, _ := json.Marshal(body)
-	resp, err := http.Post(panelURL+"/enrollment/complete", "application/json", bytes.NewReader(b))
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Post(panelURL+"/enrollment/complete", "application/json", bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("enroll failed: %s %s", resp.Status, string(msg))
+		return fmt.Errorf("enroll failed: %s %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
 	var out struct {
 		NodeID      string `json:"nodeId"`
@@ -59,68 +61,18 @@ func enroll() error {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return err
 	}
+	if out.NodeID == "" || out.AgentSecret == "" {
+		return fmt.Errorf("enroll failed: panel returned incomplete credentials")
+	}
 	creds = Creds{NodeID: out.NodeID, AgentSecret: out.AgentSecret}
 	return saveCreds(creds)
 }
 
-func heartbeatLoop() {
-	for {
-		if creds.NodeID != "" {
-			info := readSystemInfo()
-			body := map[string]any{
-				"secret":       creds.AgentSecret,
-				"metrics":      info.toMetrics(),
-				"agentVersion": agentVersion,
-			}
-			b, _ := json.Marshal(body)
-			resp, err := http.Post(panelURL+"/enrollment/heartbeat/"+creds.NodeID, "application/json", bytes.NewReader(b))
-			if err != nil {
-				log.Println("heartbeat error:", err)
-			} else {
-				if resp.StatusCode >= 300 {
-					msg, _ := io.ReadAll(resp.Body)
-					log.Printf("heartbeat rejected: %s %s", resp.Status, string(msg))
-				}
-				resp.Body.Close()
-			}
-		}
-		time.Sleep(15 * time.Second)
-	}
-}
-
-func main() {
-	if c, ok := loadCreds(); ok {
-		creds = c
-	}
-	if panelURL == "" {
-		panelURL = "http://localhost:3001/api/v1"
-	}
-
-	if err := initDocker(); err != nil {
-		log.Println("docker init warning:", err)
-	}
-
-	if creds.NodeID == "" && enrollmentToken != "" {
-		for attempt := 1; attempt <= 12; attempt++ {
-			if err := enroll(); err != nil {
-				log.Printf("enrollment attempt %d failed: %v", attempt, err)
-				time.Sleep(5 * time.Second)
-				continue
-			}
-			log.Println("enrollment succeeded")
-			break
-		}
-	}
-	if panelURL == "" || panelURL == "http://localhost:3001/api/v1" {
-		log.Println("warning: PANEL_URL is not set or points to localhost; set PANEL_PUBLIC_URL on the panel and re-run the installer")
-	}
-
-	go heartbeatLoop()
-
+func buildMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"status":"ok","service":"SilentAgent"}`)
+		fmt.Fprintf(w, `{"status":"ok","service":"SilentAgent","version":"%s"}`, agentVersion)
 	})
 	mux.HandleFunc("GET /system", func(w http.ResponseWriter, r *http.Request) {
 		info := readSystemInfo()
@@ -161,13 +113,46 @@ func main() {
 	mux.HandleFunc("POST /playit/install", playitInstallHandler)
 	mux.HandleFunc("POST /playit/remove", playitRemoveHandler)
 	mux.HandleFunc("POST /playit/test", playitTestHandler)
+	return mux
+}
 
-	handler := authMiddleware(secretProvider, mux)
+func main() {
+	if c, ok := loadCreds(); ok {
+		creds = c
+	}
+	panelURL = strings.TrimRight(strings.TrimSpace(os.Getenv("PANEL_URL")), "/")
+
+	if err := initDocker(); err != nil {
+		log.Println("docker init warning:", err)
+	}
+
+	mux := buildMux()
+
+	if creds.NodeID == "" && enrollmentToken != "" {
+		for attempt := 1; attempt <= 24; attempt++ {
+			if err := enroll(); err != nil {
+				log.Printf("enrollment attempt %d/24 failed: %v", attempt, err)
+				time.Sleep(5 * time.Second)
+				continue
+			}
+			log.Println("enrollment succeeded as node", creds.NodeID)
+			break
+		}
+	}
+	if creds.NodeID == "" {
+		log.Println("warning: node is not enrolled; fix PANEL_URL/ENROLLMENT_TOKEN and restart silentagent")
+	}
+	if panelURL == "" || strings.Contains(panelURL, "://localhost") || strings.Contains(panelURL, "://127.0.0.1") {
+		log.Println("warning: PANEL_URL is not set or points to localhost; set PANEL_PUBLIC_URL on the panel and re-run the installer")
+	}
+
+	// Outbound heartbeats, metrics and the reverse command channel.
+	go pollLoop(mux)
 
 	addr := ":8443"
 	if v := os.Getenv("AGENT_PORT"); v != "" {
 		addr = ":" + v
 	}
-	log.Println("SilentAgent listening on", addr)
-	log.Fatal(http.ListenAndServe(addr, handler))
+	log.Println("SilentAgent", agentVersion, "listening on", addr)
+	log.Fatal(http.ListenAndServe(addr, authMiddleware(secretProvider, mux)))
 }

@@ -28,7 +28,13 @@ The panel must be able to reach `http://<PUBLIC_ADDRESS>:<servicePort>` (default
 
 Use `CONNECTION_MODE=outbound` (the default) when the node has no public IPv4 address. `PUBLIC_ADDRESS` is optional in this mode.
 
-The agent enrolls and sends heartbeats outbound to the panel without an inbound public IPv4 address. **Limitation:** the current agent still exposes its authenticated management API on port `8443` for panel-to-node operations (console, files, backups, power and most telemetry). A true reverse management tunnel is not implemented yet. A node behind NAT can enroll and appear in the panel, but remote server management needs a route to the agent port, for example a VPN, port mapping or the node's public address.
+The agent enrolls and sends heartbeats outbound to the panel without an inbound public IPv4 address. The agent also polls the panel over the same outbound connection for queued commands (server power, console, files, backups, PlayIt and telemetry). No inbound port is needed.
+
+How it works:
+
+- Every few seconds the agent calls `POST /api/v1/enrollment/poll/:nodeId` with its node secret. The request refreshes the heartbeat and uploads metrics.
+- When the panel needs the node to do something, it queues a command in `NodeCommand`; the pending poll returns it. The agent runs the command and posts the result to `POST /api/v1/enrollment/results/:nodeId`.
+- Commands run in parallel, so long operations such as image pulls do not stop the heartbeat.
 
 ## Wizard flow
 
@@ -38,7 +44,7 @@ The agent enrolls and sends heartbeats outbound to the panel without an inbound 
 4. Copy the generated install command. It contains the real installer URL, `PANEL_URL`, short-lived `ENROLLMENT_TOKEN`, node name, location and `CONNECTION_MODE`. `PUBLIC_ADDRESS` is added only when the node has an address.
 5. Run the command on the node host with root privileges.
 6. The agent enrolls once, stores credentials in `/var/lib/silentpanel-agent/agent.json` and starts the `silentagent` systemd service.
-7. The panel moves the node from **pending** to **online** after its first heartbeat. Last heartbeat and agent version are shown on the node page.
+7. Enrollment stores the agent hostname and marks the node **online** immediately. The agent's poll loop keeps it online (the heartbeat expires after 60 seconds without contact).
 
 Expired instructions can be regenerated from the same page. Enrollment tokens are stored hashed on the backend and are not returned in normal node or resource responses.
 

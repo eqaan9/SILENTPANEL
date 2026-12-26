@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException, ConflictException, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/common';
 import { prisma } from '../prisma';
 import { AgentClientService } from '../agent/agent-client.service';
+import { effectiveNodeStatus } from '../nodes/node-status';
 import * as crypto from 'crypto';
 
 const PROPERTY_ENV: Record<string, string> = {
@@ -140,7 +141,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     if (node.diskMb > 0 && usedDisk + requestedDisk > node.diskMb) throw new BadRequestException('Node does not have enough free disk');
     if (node.maintenance) throw new BadRequestException('Node is in maintenance mode');
     if (!node.agentSecret) throw new BadRequestException('Node is not enrolled');
-    if (node.status !== 'online' || !node.lastHeartbeat || Date.now() - node.lastHeartbeat.getTime() > 120000) {
+    if (effectiveNodeStatus(node) !== 'online') {
       throw new BadRequestException('Node is offline');
     }
 
@@ -320,7 +321,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   private async syncRunning() {
     const servers = await prisma.server.findMany({ where: { containerId: { not: null }, state: { in: ['running', 'starting', 'stopping'] } }, include: { node: true } });
     for (const s of servers) {
-      if (!s.node.lastHeartbeat || Date.now() - s.node.lastHeartbeat.getTime() > 120000) continue;
+      if (effectiveNodeStatus(s.node) !== 'online') continue;
       try {
         const st = await this.agent.stateServer(s.nodeId, s.id);
         const next = st?.state === 'running' ? 'running' : st?.state === 'crashed' ? 'crashed' : 'offline';

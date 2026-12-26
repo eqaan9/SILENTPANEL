@@ -1,4 +1,6 @@
-const BASE = process.env.API_URL ?? 'http://localhost:3001/api/v1';
+import { prisma } from '../src/prisma';
+
+const BASE = process.env.API_URL ?? 'http://localhost:3101/api/v1';
 
 async function login(email: string, password: string): Promise<string> {
   const res = await fetch(`${BASE}/auth/login`, {
@@ -20,50 +22,133 @@ async function verifyAdmin(token: string, email: string, password: string): Prom
   return data.adminToken;
 }
 
-describe('Nodes enrollment + heartbeat e2e', () => {
-  it('shows online after a simulated heartbeat', async () => {
-    const email = process.env.ADMIN_EMAIL ?? 'admin@example.com';
-    const password = process.env.ADMIN_PASSWORD ?? 'adminpass123';
-    const token = await login(email, password);
-    const adminToken = await verifyAdmin(token, email, password);
+describe('Node system e2e: enrollment, live status and reverse command channel', () => {
+  const email = process.env.ADMIN_EMAIL ?? 'admin@example.com';
+  const password = process.env.ADMIN_PASSWORD ?? 'adminpass123';
+  let token: string;
+  let adminToken: string;
+  let nodeId = '';
+  let secret = '';
+  const adminHeaders = () => ({ Authorization: `Bearer ${token}`, 'x-admin-token': adminToken, 'Content-Type': 'application/json' });
 
+  beforeAll(async () => {
+    token = await login(email, password);
+    adminToken = await verifyAdmin(token, email, password);
+  });
+
+  afterAll(async () => {
+    if (nodeId) {
+      await fetch(`${BASE}/nodes/${nodeId}`, { method: 'DELETE', headers: adminHeaders() }).catch(() => undefined);
+    }
+    await prisma.$disconnect();
+  });
+
+  it('rejects an invalid hostname at node creation', async () => {
+    const res = await fetch(`${BASE}/nodes`, {
+      method: 'POST',
+      headers: adminHeaders(),
+      body: JSON.stringify({ name: 'bad-host-node', connectionMode: 'outbound', hostname: 'not a hostname!' }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('shows the node online immediately after enrollment, with no heartbeat yet', async () => {
     const nodeRes = await fetch(`${BASE}/nodes`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'x-admin-token': adminToken, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'hb-e2e-node', connectionMode: 'outbound', cpuCores: 2, memoryMb: 2048, diskMb: 10000, servicePort: 8443 }),
+      headers: adminHeaders(),
+      body: JSON.stringify({ name: `hb-e2e-node-${Date.now()}`, connectionMode: 'outbound', cpuCores: 2, memoryMb: 2048, diskMb: 10000, servicePort: 8443 }),
     });
     const node: any = await nodeRes.json();
     expect([200, 201]).toContain(nodeRes.status);
+    expect(node.status).toBe('pending');
+    nodeId = node.id;
 
-    const tokRes = await fetch(`${BASE}/nodes/${node.id}/enrollment-token`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'x-admin-token': adminToken },
-    });
+    const tokRes = await fetch(`${BASE}/nodes/${nodeId}/enrollment-token`, { method: 'POST', headers: adminHeaders() });
     const tok: any = await tokRes.json();
+    expect(tok.token).toBeTruthy();
+
     const enrollRes = await fetch(`${BASE}/enrollment/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: tok.token, name: 'hb-e2e-node', publicAddress: '203.0.113.7' }),
+      body: JSON.stringify({ token: tok.token, name: node.name, hostname: 'node-fra-01.example.com', agentVersion: '0.3.0' }),
     });
     const enrolled: any = await enrollRes.json();
+    expect(enrollRes.status).toBe(201);
     expect(enrolled.agentSecret).toBeTruthy();
+    secret = enrolled.agentSecret;
 
-    const hbRes = await fetch(`${BASE}/enrollment/heartbeat/${node.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ secret: enrolled.agentSecret, metrics: { cpuPercent: 5, ramUsedMb: 256, ramTotalMb: 2048, diskUsedGb: 1, diskTotalGb: 10, networkRx: 10, networkTx: 5 } }),
-    });
-    expect([200, 201]).toContain(hbRes.status);
-
-    const getRes = await fetch(`${BASE}/nodes/${node.id}`, {
-      headers: { Authorization: `Bearer ${token}`, 'x-admin-token': adminToken },
-    });
+    const getRes = await fetch(`${BASE}/nodes/${nodeId}`, { headers: adminHeaders() });
     const got: any = await getRes.json();
     expect(got.status).toBe('online');
+    expect(got.hostname).toBe('node-fra-01.example.com');
+    expect(got.hasSecret).toBe(true);
 
-    // cleanup
-    await fetch(`${BASE}/nodes/${node.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}`, 'x-admin-token': adminToken } });
-  }, 30000);
+    const statusRes = await fetch(`${BASE}/enrollment/nodes/${nodeId}/status`);
+    const statusJson: any = await statusRes.json();
+    expect(statusRes.status).toBe(200);
+    expect(statusJson.status).toBe('online');
+
+    const summaryRes = await fetch(`${BASE}/enrollment/summary`);
+    const summary: any = await summaryRes.json();
+    expect(summary.online).toBeGreaterThanOrEqual(1);
+  });
+
+  it('lets the agent poll for a queued command and post its result', async () => {
+    // Queue a command directly. This is what AgentClientService does for outbound nodes.
+    const command = await prisma.nodeCommand.create({
+      data: { nodeId, method: 'GET', path: '/health', body: '' },
+    });
+
+    const pollRes = await fetch(`${BASE}/enrollment/poll/${nodeId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        secret,
+        agentVersion: '0.3.0',
+        metrics: { cpuPercent: 5, ramUsedMb: 256, ramTotalMb: 2048, diskUsedGb: 1, diskTotalGb: 10, networkRx: 10, networkTx: 5 },
+      }),
+    });
+    const poll: any = await pollRes.json();
+    expect(pollRes.status).toBe(201);
+    expect(poll.commands.map((c: any) => c.id)).toContain(command.id);
+    expect(poll.commands[0].path).toBe('/health');
+
+    const resent = await prisma.nodeCommand.findUnique({ where: { id: command.id } });
+    expect(resent?.status).toBe('running');
+
+    const resultRes = await fetch(`${BASE}/enrollment/results/${nodeId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        secret,
+        results: [{ id: command.id, status: 200, body: '{"status":"ok"}', encoding: 'utf8' }],
+      }),
+    });
+    expect([200, 201]).toContain(resultRes.status);
+
+    const done = await prisma.nodeCommand.findUnique({ where: { id: command.id } });
+    expect(done?.status).toBe('done');
+    expect(done?.httpStatus).toBe(200);
+    expect(done?.response).toBe('{"status":"ok"}');
+
+    // A wrong secret must be rejected.
+    const bad = await fetch(`${BASE}/enrollment/poll/${nodeId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret: 'wrong-secret', metrics: {} }),
+    });
+    expect(bad.status).toBe(401);
+  });
+
+  it('keeps maintenance separate from online status', async () => {
+    const on = await fetch(`${BASE}/nodes/${nodeId}/maintenance`, { method: 'POST', headers: adminHeaders(), body: JSON.stringify({ value: true }) });
+    const onJson: any = await on.json();
+    expect([200, 201]).toContain(on.status);
+    expect(onJson.status).toBe('maintenance');
+
+    const off = await fetch(`${BASE}/nodes/${nodeId}/maintenance`, { method: 'POST', headers: adminHeaders(), body: JSON.stringify({ value: false }) });
+    const offJson: any = await off.json();
+    expect([200, 201]).toContain(off.status);
+    expect(offJson.status).toBe('online');
+  });
 });
-
-export {};

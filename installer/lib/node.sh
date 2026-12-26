@@ -353,7 +353,7 @@ EOF
 
   log "Verifying agent enrollment and local health"
   local i creds_ok=0
-  for i in $(seq 1 40); do
+  for i in $(seq 1 120); do
     if [ -s /var/lib/silentpanel-agent/agent.json ]; then
       creds_ok=1
       break
@@ -377,28 +377,28 @@ EOF
   if [ -n "$_node_id" ]; then
     info "Verifying node status on panel (node ${_node_id})"
     local _st="unknown" _http_code=""
-    for i in $(seq 1 5); do
-      _http_code="$(curl -sk -o /tmp/sp_status.out -w '%{http_code}' "${panel_url}/enrollment/nodes/${_node_id}/status" 2>/dev/null)"
+    for i in $(seq 1 15); do
+      _http_code="$(curl -sk --max-time 6 -o /tmp/sp_status.out -w '%{http_code}' "${panel_url}/enrollment/nodes/${_node_id}/status" 2>/dev/null)"
       if [ "$_http_code" = "200" ]; then
-        _st="$(python3 -c 'import json,sys; print(json.load(open("/tmp/sp_status.out")).get("status","unknown"))' 2>/dev/null || echo unknown)"
+        _st="$(python3 -c 'import json; print(json.load(open("/tmp/sp_status.out")).get("status","unknown"))' 2>/dev/null || echo unknown)"
       elif [ "$_http_code" = "404" ]; then
         _st="unknown"
-        warn "Panel API does not expose the node status endpoint (older API build). Skipping live check."
+        warn "Panel API does not expose the node status endpoint (older API build)."
         break
       else
         _st="unknown"
       fi
       echo "  attempt ${i}: ${_st} (HTTP ${_http_code})"
-      if [ "$_st" = "online" ]; then break; fi
+      [ "$_st" = "online" ] && break
       sleep 2
     done
     rm -f /tmp/sp_status.out
     if [ "$_st" = "online" ]; then
       ok "Node is online in the panel"
     elif [ "$_http_code" = "404" ]; then
-      ok "Enrollment completed; node should appear online in the panel after the panel API is updated/restarted."
+      ok "Enrollment completed. Update the panel API, then the node will show online."
     else
-      warn "Node is not confirmed online yet (status: ${_st}). Enrollment and local health succeeded; the panel may need a moment, a panel API restart, or check PANEL_URL/network."
+      warn "Node is not confirmed online yet (status: ${_st}). Check: curl -sk ${panel_url}/enrollment/nodes/${_node_id}/status"
     fi
   fi
 

@@ -108,6 +108,7 @@ model Node {
   servers       Server[]
   nodeMetrics   NodeMetric[]
   playitAgent   PlayitAgent?
+  commands      NodeCommand[]
   agentSecret   String?
   diskType      String?
   sftpAddress   String?
@@ -493,6 +494,25 @@ model EnrollmentToken {
   createdAt    DateTime @default(now())
 
   @@index([createdBy])
+}
+
+// Reverse command channel for nodes that connect out to the panel (outbound mode).
+model NodeCommand {
+  id          String    @id @default(cuid())
+  nodeId      String
+  node        Node      @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  method      String
+  path        String
+  body        String    @default("")
+  status      String    @default("pending")
+  httpStatus  Int?
+  response    String?
+  encoding    String?
+  error       String?
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([nodeId, status, createdAt])
 }
 
 // ---------- Audit ----------

@@ -1,6 +1,26 @@
 import { Injectable } from '@nestjs/common';
 import { prisma } from '../prisma';
+import { effectiveNodeStatus } from '../nodes/node-status';
 import * as crypto from 'crypto';
+
+const DEFAULT_TIMEOUT_MS = 30000;
+// How long the panel waits for an outbound agent to pick up a queued command.
+// A live agent polls every few seconds, so a miss means the agent is not running.
+const PICKUP_TIMEOUT_MS = (() => {
+  const raw = Number(process.env.AGENT_COMMAND_PICKUP_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw >= 500 ? raw : 8000;
+})();
+const RESULT_POLL_INTERVAL_MS = 150;
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+interface AgentResult {
+  status: number;
+  bytes: Buffer;
+  text: string;
+}
 
 @Injectable()
 export class AgentClientService {
@@ -15,86 +35,147 @@ export class AgentClientService {
     return crypto.createHmac('sha256', secret).update(payload).digest('hex');
   }
 
-  private async signedFetch(nodeId: string, method: string, path: string, body?: any): Promise<Response> {
-    const node = await prisma.node.findUnique({ where: { id: nodeId } });
-    if (!node) throw new Error('Node not found');
-    const secret = node.agentSecret;
-    if (!secret) throw new Error('Node not enrolled');
-    const base = node.privateAddress;
-    if (!base) throw new Error('Node has no agent communication address');
-    const url = `http://${base}:8443${path}`;
+  // Direct mode: the panel calls the agent's authenticated API on <address>:<servicePort>.
+  private async directFetch(node: any, method: string, path: string, bodyStr: string, timeoutMs: number): Promise<AgentResult> {
+    const base = String(node.privateAddress || '').trim();
+    const port = Number(node.servicePort) || 8443;
+    const url = `http://${base}:${port}${path}`;
     const timestamp = Date.now().toString();
     const nonce = crypto.randomBytes(16).toString('hex');
-    const bodyStr = body !== undefined && method !== 'GET' && method !== 'DELETE' ? JSON.stringify(body) : (body === undefined ? '' : JSON.stringify(body));
-    const signature = this.sign(secret, method, path, timestamp, nonce, bodyStr);
+    const signature = this.sign(node.agentSecret, method, path, timestamp, nonce, bodyStr);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetch(url, {
+      const res = await fetch(url, {
         method,
         headers: {
           'Content-Type': 'application/json',
-          'X-Node-Id': nodeId,
+          'X-Node-Id': node.id,
           'X-Timestamp': timestamp,
           'X-Nonce': nonce,
           'X-Signature': signature,
         },
-        body: method === 'GET' ? undefined : (bodyStr || undefined),
+        body: method === 'GET' ? undefined : bodyStr || undefined,
         signal: controller.signal,
       });
-    } catch (err) {
-      throw err;
+      const bytes = Buffer.from(await res.arrayBuffer());
+      return { status: res.status, bytes, text: bytes.toString('utf8') };
+    } catch (err: any) {
+      throw new Error(`Could not reach node agent at ${base}:${port}: ${err?.message ?? err}`);
     } finally {
       clearTimeout(timer);
     }
   }
 
-  async request(nodeId: string, method: string, path: string, body?: any) {
-    const res = await this.signedFetch(nodeId, method, path, body);
-    if (!res.ok) throw new Error(`Agent ${res.status}: ${await res.text()}`);
-    return res.json().catch(() => ({}));
+  // Outbound mode: the panel queues a command; the agent picks it up on its next
+  // poll, executes it, and posts the result back. No inbound port is needed.
+  private async queueCommand(node: any, method: string, path: string, bodyStr: string, timeoutMs: number): Promise<AgentResult> {
+    const created = await prisma.nodeCommand.create({
+      data: { nodeId: node.id, method, path, body: bodyStr },
+    });
+    let current: any = created;
+
+    const pickupDeadline = Date.now() + PICKUP_TIMEOUT_MS;
+    while (current.status === 'pending') {
+      if (Date.now() >= pickupDeadline) {
+        await prisma.nodeCommand
+          .updateMany({ where: { id: created.id, status: 'pending' }, data: { status: 'failed', error: 'Node agent is not connected', completedAt: new Date() } })
+          .catch(() => {});
+        throw new Error('Node agent is not connected. Check that silentagent is running on the node.');
+      }
+      await sleep(RESULT_POLL_INTERVAL_MS);
+      current = (await prisma.nodeCommand.findUnique({ where: { id: created.id } })) ?? current;
+    }
+
+    const resultDeadline = Date.now() + timeoutMs;
+    while (current.status === 'running') {
+      if (Date.now() >= resultDeadline) {
+        await prisma.nodeCommand
+          .updateMany({ where: { id: created.id, status: 'running' }, data: { status: 'failed', error: 'Agent command timed out', completedAt: new Date() } })
+          .catch(() => {});
+        throw new Error(`Node agent did not finish the request within ${Math.round(timeoutMs / 1000)}s`);
+      }
+      await sleep(RESULT_POLL_INTERVAL_MS);
+      current = (await prisma.nodeCommand.findUnique({ where: { id: created.id } })) ?? current;
+    }
+
+    if (current.status !== 'done') throw new Error(current.error || 'Node agent request failed');
+    const response = String(current.response ?? '');
+    const bytes = current.encoding === 'base64' ? Buffer.from(response, 'base64') : Buffer.from(response, 'utf8');
+    const status = Number(current.httpStatus) || 0;
+    if (status < 200 || status >= 300) {
+      throw new Error(`Agent ${status}: ${bytes.toString('utf8')}`);
+    }
+    return { status, bytes, text: bytes.toString('utf8') };
   }
 
-  async text(nodeId: string, method: string, path: string): Promise<string> {
-    const res = await this.signedFetch(nodeId, method, path);
-    if (!res.ok) throw new Error(`Agent ${res.status}: ${await res.text()}`);
-    return res.text();
+  private async call(nodeId: string, method: string, path: string, body?: any, opts: { timeoutMs?: number } = {}): Promise<AgentResult> {
+    const node = await prisma.node.findUnique({ where: { id: nodeId } });
+    if (!node) throw new Error('Node not found');
+    if (!node.agentSecret) throw new Error('Node not enrolled');
+    const upper = method.toUpperCase();
+    const bodyStr = body === undefined ? '' : JSON.stringify(body);
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const useDirect = node.connectionMode === 'direct' && Boolean(String(node.privateAddress || '').trim());
+    if (useDirect) {
+      const res = await this.directFetch(node, upper, path, bodyStr, timeoutMs);
+      if (res.status < 200 || res.status >= 300) throw new Error(`Agent ${res.status}: ${res.text}`);
+      return res;
+    }
+    // Outbound nodes must be online (fresh heartbeat/poll) before a command is queued.
+    if (effectiveNodeStatus(node) !== 'online') throw new Error('Node is offline');
+    return this.queueCommand(node, upper, path, bodyStr, timeoutMs);
   }
 
-  health(nodeId: string) { return this.request(nodeId, 'GET', '/health'); }
-  system(nodeId: string) { return this.request(nodeId, 'GET', '/system'); }
+  async request(nodeId: string, method: string, path: string, body?: any, opts?: { timeoutMs?: number }) {
+    const res = await this.call(nodeId, method, path, body, opts);
+    if (!res.text) return {};
+    try {
+      return JSON.parse(res.text);
+    } catch {
+      return {};
+    }
+  }
 
-  createContainer(nodeId: string, payload: any) { return this.request(nodeId, 'POST', '/servers', payload); }
-  startServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/start`, {}); }
-  stopServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/stop`, {}); }
-  restartServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/restart`, {}); }
-  killServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/kill`, {}); }
-  removeServer(nodeId: string, serverId: string) { return this.request(nodeId, 'DELETE', `/servers/${serverId}`); }
-  statsServer(nodeId: string, serverId: string) { return this.request(nodeId, 'GET', `/servers/${serverId}/stats`); }
+  async text(nodeId: string, method: string, path: string, opts?: { timeoutMs?: number }): Promise<string> {
+    const res = await this.call(nodeId, method, path, undefined, opts);
+    return res.text;
+  }
+
+  health(nodeId: string) { return this.request(nodeId, 'GET', '/health', undefined, { timeoutMs: 15000 }); }
+  system(nodeId: string) { return this.request(nodeId, 'GET', '/system', undefined, { timeoutMs: 15000 }); }
+
+  createContainer(nodeId: string, payload: any) { return this.request(nodeId, 'POST', '/servers', payload, { timeoutMs: 300000 }); }
+  startServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/start`, {}, { timeoutMs: 60000 }); }
+  stopServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/stop`, {}, { timeoutMs: 60000 }); }
+  restartServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/restart`, {}, { timeoutMs: 60000 }); }
+  killServer(nodeId: string, serverId: string) { return this.request(nodeId, 'POST', `/servers/${serverId}/kill`, {}, { timeoutMs: 60000 }); }
+  removeServer(nodeId: string, serverId: string) { return this.request(nodeId, 'DELETE', `/servers/${serverId}`, undefined, { timeoutMs: 60000 }); }
+  statsServer(nodeId: string, serverId: string) { return this.request(nodeId, 'GET', `/servers/${serverId}/stats`, undefined, { timeoutMs: 20000 }); }
   stateServer(nodeId: string, serverId: string): Promise<{ state: string; running?: boolean; exitCode?: number }> {
-    return this.request(nodeId, 'GET', `/servers/${serverId}/state`);
+    return this.request(nodeId, 'GET', `/servers/${serverId}/state`, undefined, { timeoutMs: 15000 });
   }
   logsServer(nodeId: string, serverId: string, tail = 200): Promise<string> {
-    return this.text(nodeId, 'GET', `/servers/${serverId}/logs?tail=${tail}`);
+    return this.text(nodeId, 'GET', `/servers/${serverId}/logs?tail=${tail}`, { timeoutMs: 30000 });
   }
   commandServer(nodeId: string, serverId: string, command: string): Promise<{ output?: string }> {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/command`, { command });
+    return this.request(nodeId, 'POST', `/servers/${serverId}/command`, { command }, { timeoutMs: 30000 });
   }
   execServer(nodeId: string, serverId: string, cmd: string[]) {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/exec`, { cmd });
+    return this.request(nodeId, 'POST', `/servers/${serverId}/exec`, { cmd }, { timeoutMs: 30000 });
   }
 
   backupCreate(nodeId: string, serverId: string, name: string): Promise<{ location: string; checksum: string; size: number }> {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/backups`, { name });
+    return this.request(nodeId, 'POST', `/servers/${serverId}/backups`, { name }, { timeoutMs: 300000 });
   }
   backupRestore(nodeId: string, serverId: string, location: string) {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/backups/restore`, { location });
+    return this.request(nodeId, 'POST', `/servers/${serverId}/backups/restore`, { location }, { timeoutMs: 300000 });
   }
   backupDelete(nodeId: string, serverId: string, location: string) {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/backups/delete`, { location });
+    return this.request(nodeId, 'POST', `/servers/${serverId}/backups/delete`, { location }, { timeoutMs: 60000 });
   }
   backupVerify(nodeId: string, serverId: string, location: string, checksum: string): Promise<{ ok: boolean; checksum: string }> {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/backups/verify`, { location, checksum });
+    return this.request(nodeId, 'POST', `/servers/${serverId}/backups/verify`, { location, checksum }, { timeoutMs: 300000 });
   }
 
   fileList(nodeId: string, serverId: string, path: string) {
@@ -117,25 +198,23 @@ export class AgentClientService {
   fileRename(nodeId: string, serverId: string, from: string, to: string) {
     return this.request(nodeId, 'POST', `/servers/${serverId}/files/rename?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {});
   }
-  // PlayIt agent lifecycle on the node host. Secrets are sent in signed bodies and never logged or echoed.
+  // PlayIt agent lifecycle on the node host. Secrets are sent in signed/queued bodies and never logged or echoed.
   playitStatus(nodeId: string, localPort?: number) {
     const suffix = localPort ? `?port=${localPort}` : '';
-    return this.request(nodeId, 'GET', `/playit/status${suffix}`);
+    return this.request(nodeId, 'GET', `/playit/status${suffix}`, undefined, { timeoutMs: 30000 });
   }
   playitInstall(nodeId: string, secretKey: string) {
-    return this.request(nodeId, 'POST', '/playit/install', { secretKey });
+    return this.request(nodeId, 'POST', '/playit/install', { secretKey }, { timeoutMs: 180000 });
   }
   playitRemove(nodeId: string) {
-    return this.request(nodeId, 'POST', '/playit/remove', {});
+    return this.request(nodeId, 'POST', '/playit/remove', {}, { timeoutMs: 60000 });
   }
   playitTest(nodeId: string, body: { localPort?: number; protocol?: string; publicHost?: string; publicPort?: number }) {
-    return this.request(nodeId, 'POST', '/playit/test', body);
+    return this.request(nodeId, 'POST', '/playit/test', body, { timeoutMs: 60000 });
   }
 
-  fileDownload(nodeId: string, serverId: string, path: string): Promise<Buffer> {
-    return this.signedFetch(nodeId, 'GET', `/servers/${serverId}/files/download?path=${encodeURIComponent(path)}`).then(async (res) => {
-      if (!res.ok) throw new Error(`Agent ${res.status}: ${await res.text()}`);
-      return Buffer.from(await res.arrayBuffer());
-    });
+  async fileDownload(nodeId: string, serverId: string, path: string): Promise<Buffer> {
+    const res = await this.call(nodeId, 'GET', `/servers/${serverId}/files/download?path=${encodeURIComponent(path)}`, undefined, { timeoutMs: 120000 });
+    return res.bytes;
   }
 }

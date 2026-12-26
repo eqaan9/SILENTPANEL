@@ -2,6 +2,7 @@ import { Injectable, BadRequestException, NotFoundException } from '@nestjs/comm
 import { prisma } from '../prisma';
 import { AgentClientService } from '../agent/agent-client.service';
 import { encryptSecret } from '../integrations/integrations.service';
+import { NODE_HEARTBEAT_TIMEOUT_MS } from '../nodes/node-status';
 
 /**
  * Playit.gg integration.
@@ -17,7 +18,6 @@ import { encryptSecret } from '../integrations/integrations.service';
  * - Successful agent logs contain: "playit connected; tunnels loaded".
  */
 
-const HEARTBEAT_TIMEOUT_MS = 120000;
 
 export const PLAYIT_SETUP_URL = 'https://playit.gg/account/setup/wizard/new-account/docker/docker-name';
 export const PLAYIT_TUNNELS_URL = 'https://playit.gg/account/tunnels';
@@ -114,8 +114,8 @@ export class PlayitService {
 
   isNodeOnline(node: any): boolean {
     if (!node || node.maintenance) return false;
-    if (!node.lastHeartbeat) return false;
-    return Date.now() - new Date(node.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS;
+    if (!node.agentSecret) return false;
+    return Date.now() - new Date(node.lastHeartbeat ?? 0).getTime() <= NODE_HEARTBEAT_TIMEOUT_MS;
   }
 
   sanitize(value: any): string | null {

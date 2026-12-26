@@ -3,8 +3,11 @@ import { prisma } from '../prisma';
 
 const PROBE_INTERVAL_MS = 30000;
 const PROBE_TIMEOUT_MS = 3000;
-const HEARTBEAT_TIMEOUT_MS = 120000;
 
+// Lightweight health probe for enrolled nodes. It only refreshes the "last seen"
+// timestamp when the agent's /health endpoint answers. A failed probe never
+// marks a node offline: offline comes from heartbeat/probe staleness, so a node
+// behind NAT/firewall that still polls the panel stays online.
 @Injectable()
 export class NodeReachabilityService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
@@ -20,45 +23,39 @@ export class NodeReachabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private probeHost(host: string): boolean {
-    const h = (host || '').trim().toLowerCase();
-    if (!h) return false;
-    if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return false;
+    const h = (host || '').trim();
+    if (!h || /[\s/\\]/.test(h)) return false;
+    const lower = h.toLowerCase();
+    if (lower === 'localhost' || lower === '127.0.0.1' || lower === '::1' || lower === '[::1]') return false;
     return true;
   }
 
   private async probe(node: any) {
-    const host = (node.privateAddress || node.publicAddress || node.hostname || '').trim();
-    if (!this.probeHost(host)) return; // outbound/unreachable nodes rely on heartbeat
+    const host = String(node.privateAddress || node.publicAddress || node.hostname || '').trim();
+    if (!this.probeHost(host)) return;
     const port = Number(node.servicePort) || 8443;
-    const url = `http://${host}:${port}/health`;
+    const hostPart = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+    const url = `http://${hostPart}:${port}/health`;
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
-    const heartbeatStale = !node.lastHeartbeat || Date.now() - new Date(node.lastHeartbeat).getTime() > HEARTBEAT_TIMEOUT_MS;
     try {
       const res = await fetch(url, { signal: ctrl.signal });
-      clearTimeout(t);
       if (res.ok) {
-        await prisma.node.update({
-          where: { id: node.id },
-          data: { lastHeartbeat: new Date(), status: 'online' },
-        });
-      } else {
-        // Agent responded but is unhealthy: mark offline immediately.
-        await prisma.node.update({ where: { id: node.id }, data: { status: 'offline' } }).catch(() => {});
+        // A live health response proves the agent process is up.
+        await prisma.node
+          .update({ where: { id: node.id }, data: { lastHeartbeat: new Date() } })
+          .catch(() => {});
       }
     } catch {
+      // Unreachable from the panel (NAT/firewall) or agent down. Do not flip
+      // status here; heartbeat staleness makes the node offline.
+    } finally {
       clearTimeout(t);
-      // Network/timeout failure: only mark offline when the heartbeat is already
-      // stale, so freshly enrolled or heartbeat-fresh nodes are not flipped
-      // offline just because the panel cannot reach the agent port.
-      if (heartbeatStale) {
-        await prisma.node.update({ where: { id: node.id }, data: { status: 'offline' } }).catch(() => {});
-      }
     }
   }
 
   private async probeAll() {
-    const nodes = await prisma.node.findMany({ where: { agentSecret: { not: null } } });
+    const nodes = await prisma.node.findMany({ where: { agentSecret: { not: null }, maintenance: false } });
     for (const node of nodes) {
       await this.probe(node).catch(() => {});
     }

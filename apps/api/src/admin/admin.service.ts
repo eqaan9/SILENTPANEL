@@ -1,14 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { prisma } from '../prisma';
 import * as crypto from 'crypto';
-
-const HEARTBEAT_TIMEOUT_MS = 120000;
-
-function effectiveNodeStatus(n: any) {
-  if (n.maintenance) return 'maintenance';
-  if (n.lastHeartbeat && Date.now() - new Date(n.lastHeartbeat).getTime() <= HEARTBEAT_TIMEOUT_MS) return 'online';
-  return n.status === 'error' ? 'error' : 'offline';
-}
+import { effectiveNodeStatus } from '../nodes/node-status';
 
 @Injectable()
 export class AdminService {
