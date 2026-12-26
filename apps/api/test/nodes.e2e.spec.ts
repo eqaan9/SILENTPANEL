@@ -28,6 +28,7 @@ describe('Node system e2e: enrollment, live status and reverse command channel',
   let token: string;
   let adminToken: string;
   let nodeId = '';
+  let directNodeId = '';
   let secret = '';
   const adminHeaders = () => ({ Authorization: `Bearer ${token}`, 'x-admin-token': adminToken, 'Content-Type': 'application/json' });
 
@@ -37,8 +38,10 @@ describe('Node system e2e: enrollment, live status and reverse command channel',
   });
 
   afterAll(async () => {
-    if (nodeId) {
-      await fetch(`${BASE}/nodes/${nodeId}`, { method: 'DELETE', headers: adminHeaders() }).catch(() => undefined);
+    for (const id of [nodeId, directNodeId]) {
+      if (id) {
+        await fetch(`${BASE}/nodes/${id}`, { method: 'DELETE', headers: adminHeaders() }).catch(() => undefined);
+      }
     }
     await prisma.$disconnect();
   });
@@ -109,6 +112,69 @@ describe('Node system e2e: enrollment, live status and reverse command channel',
       body: JSON.stringify({ secret, agentVersion: '0.3.0' }),
     });
     expect([200, 201]).toContain(hbRes.status);
+  });
+
+  it('auto-detects a direct node with location and address from the token and enrolls it online', async () => {
+    // A node can start as outbound and be switched to direct with a hostname/IP later.
+    const nodeRes = await fetch(`${BASE}/nodes`, {
+      method: 'POST',
+      headers: adminHeaders(),
+      body: JSON.stringify({ name: `direct-e2e-node-${Date.now()}`, connectionMode: 'outbound' }),
+    });
+    const node: any = await nodeRes.json();
+    expect([200, 201]).toContain(nodeRes.status);
+    directNodeId = node.id;
+
+    const patchRes = await fetch(`${BASE}/nodes/${directNodeId}`, {
+      method: 'PATCH',
+      headers: adminHeaders(),
+      body: JSON.stringify({ connectionMode: 'direct', hostname: '203.0.113.10', location: 'eu-fra-1' }),
+    });
+    const patched: any = await patchRes.json();
+    expect(patchRes.status).toBe(200);
+    expect(patched.connectionMode).toBe('direct');
+    expect(patched.location).toBe('eu-fra-1');
+    expect(patched.publicAddress).toBe('203.0.113.10');
+
+    const tokRes = await fetch(`${BASE}/nodes/${directNodeId}/enrollment-token`, { method: 'POST', headers: adminHeaders() });
+    const tok: any = await tokRes.json();
+    expect(tok.token).toBeTruthy();
+    expect(tok.command).toContain(`PUBLIC_ADDRESS='203.0.113.10'`);
+    expect(tok.command).toContain(`NODE_LOCATION='eu-fra-1'`);
+    expect(tok.command).toContain(`CONNECTION_MODE='direct'`);
+
+    const previewRes = await fetch(`${BASE}/enrollment/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tok.token }),
+    });
+    const preview: any = await previewRes.json();
+    expect(previewRes.status).toBe(201);
+    expect(preview).toMatchObject({
+      bound: true,
+      nodeId: directNodeId,
+      name: patched.name,
+      connectionMode: 'direct',
+      location: 'eu-fra-1',
+      publicAddress: '203.0.113.10',
+    });
+
+    // The agent does not have to send the address again; the panel keeps its values.
+    const enrollRes = await fetch(`${BASE}/enrollment/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tok.token, name: patched.name, agentVersion: '0.3.1' }),
+    });
+    const enrolled: any = await enrollRes.json();
+    expect(enrollRes.status).toBe(201);
+    expect(enrolled.agentSecret).toBeTruthy();
+
+    const gotRes = await fetch(`${BASE}/nodes/${directNodeId}`, { headers: adminHeaders() });
+    const got: any = await gotRes.json();
+    expect(got.status).toBe('online');
+    expect(got.connectionMode).toBe('direct');
+    expect(got.publicAddress).toBe('203.0.113.10');
+    expect(got.location).toBe('eu-fra-1');
   });
 
   it('lets the agent poll for a queued command and post its result', async () => {

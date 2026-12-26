@@ -47,8 +47,9 @@ type commandResult struct {
 // Legacy heartbeat for panels built before the reverse command channel.
 // Both old and new panels accept POST /enrollment/heartbeat/:nodeId.
 func sendLegacyHeartbeat(info SystemInfo) error {
+	c := getCreds()
 	payload := map[string]any{
-		"secret":       creds.AgentSecret,
+		"secret":       c.AgentSecret,
 		"agentVersion": agentVersion,
 		"hostname":     info.Hostname,
 	}
@@ -56,7 +57,7 @@ func sendLegacyHeartbeat(info SystemInfo) error {
 		payload[k] = v
 	}
 	b, _ := json.Marshal(payload)
-	resp, err := panelHTTP.Post(panelURL+"/enrollment/heartbeat/"+creds.NodeID, "application/json", bytes.NewReader(b))
+	resp, err := panelHTTP.Post(panelURL+"/enrollment/heartbeat/"+c.NodeID, "application/json", bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
@@ -68,22 +69,40 @@ func sendLegacyHeartbeat(info SystemInfo) error {
 	return nil
 }
 
+// tryReenroll recovers from stale credentials (for example after the node was
+// deleted and recreated on the panel). It only works when the service still
+// has an ENROLLMENT_TOKEN, because the panel binds a new secret to that token.
+func tryReenroll() bool {
+	if enrollmentToken == "" {
+		log.Println("panel rejected node credentials and no ENROLLMENT_TOKEN is set: reinstall the node with a new token")
+		return false
+	}
+	log.Println("panel rejected node credentials: enrolling again with the enrollment token")
+	if err := enroll(true); err != nil {
+		log.Printf("re-enrollment failed: %v", err)
+		return false
+	}
+	log.Println("re-enrollment succeeded as node", getCreds().NodeID)
+	return true
+}
+
 func pollLoop(mux *http.ServeMux) {
 	legacyMode := false
 	for {
-		if creds.NodeID == "" || creds.AgentSecret == "" {
+		c := getCreds()
+		if c.NodeID == "" || c.AgentSecret == "" {
 			time.Sleep(3 * time.Second)
 			continue
 		}
 		info := readSystemInfo()
 		payload := map[string]any{
-			"secret":       creds.AgentSecret,
+			"secret":       c.AgentSecret,
 			"metrics":      info.toMetrics(),
 			"agentVersion": agentVersion,
 			"hostname":     info.Hostname,
 		}
 		b, _ := json.Marshal(payload)
-		resp, err := panelHTTP.Post(panelURL+"/enrollment/poll/"+creds.NodeID, "application/json", bytes.NewReader(b))
+		resp, err := panelHTTP.Post(panelURL+"/enrollment/poll/"+c.NodeID, "application/json", bytes.NewReader(b))
 		if err != nil {
 			if legacyMode {
 				log.Println("legacy heartbeat error:", err)
@@ -96,7 +115,10 @@ func pollLoop(mux *http.ServeMux) {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized {
-			log.Println("panel rejected node credentials: re-enroll this node")
+			if tryReenroll() {
+				time.Sleep(time.Second)
+				continue
+			}
 			time.Sleep(15 * time.Second)
 			continue
 		}
@@ -109,6 +131,9 @@ func pollLoop(mux *http.ServeMux) {
 			}
 			if hbErr := sendLegacyHeartbeat(info); hbErr != nil {
 				log.Println("legacy heartbeat failed:", hbErr)
+				if strings.Contains(hbErr.Error(), "401") && tryReenroll() {
+					continue
+				}
 				time.Sleep(5 * time.Second)
 			} else {
 				time.Sleep(10 * time.Second)
@@ -180,15 +205,16 @@ func executeCommand(mux *http.ServeMux, cmd polledCommand) {
 }
 
 func postResult(result commandResult) {
-	if creds.NodeID == "" || creds.AgentSecret == "" {
+	c := getCreds()
+	if c.NodeID == "" || c.AgentSecret == "" {
 		return
 	}
 	payload := map[string]any{
-		"secret":  creds.AgentSecret,
+		"secret":  c.AgentSecret,
 		"results": []commandResult{result},
 	}
 	b, _ := json.Marshal(payload)
-	resp, err := panelHTTP.Post(panelURL+"/enrollment/results/"+creds.NodeID, "application/json", bytes.NewReader(b))
+	resp, err := panelHTTP.Post(panelURL+"/enrollment/results/"+c.NodeID, "application/json", bytes.NewReader(b))
 	if err != nil {
 		log.Println("command result upload error:", err)
 		return

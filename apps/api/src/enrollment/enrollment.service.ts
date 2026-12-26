@@ -96,12 +96,12 @@ export class EnrollmentService {
       const existing = await prisma.node.findUnique({ where: { id: rec.nodeId } });
       if (!existing) throw new UnauthorizedException('Enrollment node no longer exists');
       const isDirect = existing.connectionMode === 'direct';
-      const address = usableAddress || existing.publicAddress || existing.privateAddress || '';
+      const address = usableAddress || existing.publicAddress || existing.privateAddress || existing.hostname || '';
       if (isDirect && !address) throw new BadRequestException('Public address is required for direct nodes');
       node = await prisma.node.update({
         where: { id: existing.id },
         data: {
-          publicAddress: existing.publicAddress || usableAddress || null,
+          publicAddress: existing.publicAddress || usableAddress || existing.hostname || null,
           privateAddress: address || null,
           hostname: reportedHostname || existing.hostname,
           location: info.location || existing.location,

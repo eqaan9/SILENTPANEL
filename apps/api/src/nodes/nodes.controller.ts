@@ -57,15 +57,18 @@ export class NodesController {
     }
     const installer = process.env.INSTALLER_URL || 'https://raw.githubusercontent.com/eqaan9/SILENTPANEL/main/install.sh';
     const address = node.publicAddress || node.hostname || '';
+    // Quote every value so spaces or special characters (for example a
+    // location name) do not break the generated shell command.
+    const shellQuote = (value: string) => `'${String(value).replace(/'/g, `'\\''`)}'`;
     const envParts = [
-      `PANEL_URL=${apiBase}`,
-      `ENROLLMENT_TOKEN=${token.token}`,
-      `NODE_NAME=${node.name}`,
-      ...(address ? [`PUBLIC_ADDRESS=${address}`] : []),
-      ...(node.location ? [`NODE_LOCATION=${node.location}`] : []),
-      `CONNECTION_MODE=${node.connectionMode || 'outbound'}`,
+      `PANEL_URL=${shellQuote(apiBase)}`,
+      `ENROLLMENT_TOKEN=${shellQuote(token.token)}`,
+      `NODE_NAME=${shellQuote(node.name)}`,
+      ...(address ? [`PUBLIC_ADDRESS=${shellQuote(address)}`] : []),
+      ...(node.location ? [`NODE_LOCATION=${shellQuote(node.location)}`] : []),
+      `CONNECTION_MODE=${shellQuote(node.connectionMode || 'outbound')}`,
     ];
-    const command = `curl -fsSL ${installer} | sudo ${envParts.join(' ')} bash -s -- install node`;
+    const command = `curl -fsSL ${shellQuote(installer)} | sudo ${envParts.join(' ')} bash -s -- install node`;
     return { alreadyEnrolled: false, nodeId: node.id, token: token.token, expiresAt: token.expiresAt, command, panelUrl: apiBase };
   }
 

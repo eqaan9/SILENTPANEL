@@ -93,6 +93,11 @@ export class NodesService {
       }
     }
     const mode = data.connectionMode ?? node.connectionMode;
+    // The panel form edits hostname only. Keep publicAddress in sync so status,
+    // install commands and enrollment use the latest address.
+    if (data.hostname !== undefined && input?.publicAddress === undefined) {
+      data.publicAddress = data.hostname || null;
+    }
     const address = data.publicAddress ?? data.hostname ?? node.publicAddress ?? node.hostname;
     if (mode === 'direct' && !address) throw new BadRequestException('Public address or hostname is required for direct nodes');
     const updated = await prisma.node.update({ where: { id }, data });

@@ -259,8 +259,18 @@ run_node() {
     }
   fi
   if [ -z "$panel_url" ]; then
-    info "Panel URL is the API address shown on the panel Nodes page."
-    panel_url="$(ask_required "Panel URL (example: https://panel.example.com/api/v1)")"
+    # Reuse the panel URL from the previous installation so the user only needs
+    # to paste a new token.
+    local saved_panel_url=""
+    if [ -r /etc/silentpanel/agent.env ]; then
+      saved_panel_url="$(sed -n 's/^PANEL_URL=//p' /etc/silentpanel/agent.env | head -1)"
+    fi
+    if [ -n "$saved_panel_url" ]; then
+      panel_url="$(ask "Panel URL" "$saved_panel_url")"
+    else
+      info "Panel URL is the API address shown on the panel Nodes page."
+      panel_url="$(ask_required "Panel URL (example: https://panel.example.com/api/v1)")"
+    fi
   fi
   panel_url="$(normalize_panel_url "$panel_url")"
   validate_url "$panel_url" || die "PANEL_URL must start with http:// or https://"
@@ -306,17 +316,22 @@ PY
   case "$preview_rc" in
     0)
       PANEL_API_NEW=1
-      local p_name p_mode p_loc p_addr p_enrolled
+      local p_name p_mode p_loc p_addr p_enrolled p_bound
       p_name="$(preview_field "$preview_json" name)"
       p_mode="$(preview_field "$preview_json" connectionMode)"
       p_loc="$(preview_field "$preview_json" location)"
       p_addr="$(preview_field "$preview_json" publicAddress)"
       p_enrolled="$(preview_field "$preview_json" alreadyEnrolled)"
+      p_bound="$(preview_field "$preview_json" bound)"
       [ -n "$p_name" ] && node_name="$p_name"
       [ -n "$p_mode" ] && connection_mode="$p_mode"
       [ -n "$p_loc" ] && node_location="$p_loc"
       [ -n "$p_addr" ] && public_address="$p_addr"
       ok "Enrollment token is valid"
+      if [ "$p_bound" = "false" ]; then
+        warn "This token is not linked to an existing node. Enrollment will create a new node."
+      fi
+      info "Detected from token: name=${node_name}, mode=${connection_mode}, location=${node_location:-not set}, address=${public_address:-not set}"
       if [ "$p_enrolled" = "true" ]; then
         warn "This node was enrolled before. The agent will enroll again with the new token."
       fi
@@ -400,9 +415,13 @@ PY
   chown "$SERVICE_USER:$SERVICE_USER" /var/lib/silentpanel-agent
   chmod 700 /var/lib/silentpanel-agent
 
-  # A fresh, validated token means a new enrollment: remove old node credentials.
-  if [ "${PANEL_API_NEW:-0}" = "1" ]; then
+  # A token always means a fresh enrollment. Remove stale node credentials so
+  # the agent never keeps polling with an old secret (that leaves the node
+  # stuck in pending).
+  if [ -f /var/lib/silentpanel-agent/agent.json ]; then
+    cp -f /var/lib/silentpanel-agent/agent.json /var/lib/silentpanel-agent/agent.json.bak 2>/dev/null || true
     rm -f /var/lib/silentpanel-agent/agent.json
+    info "Removed old agent credentials; the agent will enroll with the new token."
   fi
 
   umask 027
@@ -488,7 +507,11 @@ EOF
       if [ "$_st" = "online" ]; then
         ok "Node is online in the panel"
       else
-        warn "Node is not confirmed online yet (status: ${_st}). Check: curl -sk ${panel_url}/enrollment/nodes/${_node_id}/status"
+        warn "Node is not confirmed online yet (status: ${_st})."
+        warn "Panel answer: $(cat /tmp/sp_status.out 2>/dev/null || true)"
+        warn "Agent log (last 20 lines):"
+        journalctl -u silentagent -n 20 --no-pager 2>/dev/null | sed 's/^/    /' || true
+        warn "Check: curl -sk ${panel_url}/enrollment/nodes/${_node_id}/status"
       fi
     else
       info "Sending legacy heartbeat to the old panel API (node ${_node_id})"
@@ -512,7 +535,8 @@ EOF
   echo "  Service        : systemctl status silentagent"
   echo "  Logs           : journalctl -u silentagent -n 100 --no-pager"
   if [ "$connection_mode" = "direct" ]; then
-    echo "  Agent endpoint : http://${public_address}:8443 (authenticated by HMAC signature)"
+    echo "  Public address : ${public_address:-not set}"
+  echo "  Agent endpoint : http://${public_address}:8443 (authenticated by HMAC signature)"
   else
     echo "  Agent endpoint : outbound command channel (no inbound port needed)"
   fi

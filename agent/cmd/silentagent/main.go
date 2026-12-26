@@ -9,20 +9,38 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
 var (
 	panelURL        string
 	enrollmentToken = os.Getenv("ENROLLMENT_TOKEN")
-	agentVersion    = "0.3.0"
+	agentVersion    = "0.3.1"
 	creds           Creds
-	secretProvider  = func() string { return creds.AgentSecret }
+	credsMu         sync.RWMutex
+	secretProvider  = func() string { return getCreds().AgentSecret }
 )
 
-func enroll() error {
-	if creds.NodeID != "" && creds.AgentSecret != "" {
-		return nil
+func getCreds() Creds {
+	credsMu.RLock()
+	defer credsMu.RUnlock()
+	return creds
+}
+
+func setCreds(c Creds) {
+	credsMu.Lock()
+	creds = c
+	credsMu.Unlock()
+}
+
+// enroll registers this node with the panel. When force is true, old local
+// credentials are ignored and a new secret is requested with ENROLLMENT_TOKEN.
+func enroll(force bool) error {
+	if !force {
+		if c := getCreds(); c.NodeID != "" && c.AgentSecret != "" {
+			return nil
+		}
 	}
 	if panelURL == "" || enrollmentToken == "" {
 		return fmt.Errorf("missing PANEL_URL or ENROLLMENT_TOKEN")
@@ -64,8 +82,8 @@ func enroll() error {
 	if out.NodeID == "" || out.AgentSecret == "" {
 		return fmt.Errorf("enroll failed: panel returned incomplete credentials")
 	}
-	creds = Creds{NodeID: out.NodeID, AgentSecret: out.AgentSecret}
-	return saveCreds(creds)
+	setCreds(Creds{NodeID: out.NodeID, AgentSecret: out.AgentSecret})
+	return saveCreds(getCreds())
 }
 
 func buildMux() *http.ServeMux {
@@ -118,7 +136,7 @@ func buildMux() *http.ServeMux {
 
 func main() {
 	if c, ok := loadCreds(); ok {
-		creds = c
+		setCreds(c)
 	}
 	panelURL = strings.TrimRight(strings.TrimSpace(os.Getenv("PANEL_URL")), "/")
 
@@ -128,18 +146,18 @@ func main() {
 
 	mux := buildMux()
 
-	if creds.NodeID == "" && enrollmentToken != "" {
+	if getCreds().NodeID == "" && enrollmentToken != "" {
 		for attempt := 1; attempt <= 24; attempt++ {
-			if err := enroll(); err != nil {
+			if err := enroll(false); err != nil {
 				log.Printf("enrollment attempt %d/24 failed: %v", attempt, err)
 				time.Sleep(5 * time.Second)
 				continue
 			}
-			log.Println("enrollment succeeded as node", creds.NodeID)
+			log.Println("enrollment succeeded as node", getCreds().NodeID)
 			break
 		}
 	}
-	if creds.NodeID == "" {
+	if getCreds().NodeID == "" {
 		log.Println("warning: node is not enrolled; fix PANEL_URL/ENROLLMENT_TOKEN and restart silentagent")
 	}
 	if panelURL == "" || strings.Contains(panelURL, "://localhost") || strings.Contains(panelURL, "://127.0.0.1") {
