@@ -310,8 +310,6 @@ export function FilesTab({ server }: { server: Server }) {
       setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, abort } : u)))
       const totalChunks = Math.ceil(file.size / CHUNK_SIZE) || 1
       let loaded = 0
-      let failed = false
-      let needsOverwrite = false
       const startedAt = Date.now()
       try {
         for (let i = 0; i < totalChunks; i++) {
@@ -343,7 +341,7 @@ export function FilesTab({ server }: { server: Server }) {
               if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`Chunk ${i} failed (${xhr.status})`))
             }
             xhr.onerror = () => reject(new Error('Network error'))
-            abort.signal.addEventListener('abort', () => xhr.abort())
+            abort.signal.addEventListener('abort', () => xhr.abort(), { once: true })
             xhr.send(form)
           })
           loaded = end
@@ -357,7 +355,6 @@ export function FilesTab({ server }: { server: Server }) {
           } catch (e: any) {
             const msg = e?.message ?? String(e)
             if (!overwrite && /already exists/i.test(msg)) {
-              needsOverwrite = true
               // wait for user decision
               await new Promise<void>((resolve, reject) => {
                 setOverwriteQueue((q) => [...q, id])
