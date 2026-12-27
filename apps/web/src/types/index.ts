@@ -116,6 +116,7 @@ export interface Server {
   joinAddress: string
   port: number
   cover: string | null
+  coverUrl?: string | null
   iconUrl?: string | null
   description?: string
   backendState?: string

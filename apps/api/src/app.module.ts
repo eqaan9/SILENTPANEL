@@ -15,7 +15,6 @@ import { TunnelsModule } from './tunnels/tunnels.module';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { DomainsModule } from './domains/domains.module';
 import { MarketplaceModule } from './marketplace/marketplace.module';
-import { ThemesModule } from './themes/themes.module';
 import { BackupsModule } from './backups/backups.module';
 import { AiModule } from './ai/ai.module';
 import { BillingModule } from './billing/billing.module';
@@ -43,7 +42,6 @@ import { LocationsModule } from './locations/locations.module';
     IntegrationsModule,
     DomainsModule,
     MarketplaceModule,
-    ThemesModule,
     BackupsModule,
     AiModule,
     BillingModule,

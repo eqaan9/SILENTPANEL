@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/pkg/stdcopy"
 )
 
@@ -177,6 +178,86 @@ func dockerFileRead(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"path": p, "content": out})
 }
 
+// runVolumeHelper runs a short command in a small helper container that mounts
+// the server's persistent volume. It works while the game container is stopped.
+func runVolumeHelper(serverID string, args []string, payload []byte) error {
+	ctx := context.Background()
+	if err := ensureImage(ctx, "alpine:3.19"); err != nil {
+		return err
+	}
+	volumeName := "sp-data-" + serverID
+	if err := ensureVolume(volumeName); err != nil {
+		return err
+	}
+	var tmpName string
+	if payload != nil {
+		tmp, err := os.CreateTemp("", "silentpanel-volume-*")
+		if err != nil {
+			return err
+		}
+		tmpName = tmp.Name()
+		if _, err := tmp.Write(payload); err != nil {
+			tmp.Close()
+			os.Remove(tmpName)
+			return err
+		}
+		tmp.Close()
+		defer os.Remove(tmpName)
+	}
+	cfg := &container.Config{
+		Image:  "alpine:3.19",
+		Cmd:    args,
+		Labels: map[string]string{"silentpanel.volume-helper": serverID},
+	}
+	hostCfg := &container.HostConfig{
+		Binds:         []string{volumeName + ":/data"},
+		RestartPolicy: container.RestartPolicy{Name: "no"},
+	}
+	resp, err := dockerClient.ContainerCreate(ctx, cfg, hostCfg, nil, nil, "")
+	if err != nil {
+		return err
+	}
+	defer dockerClient.ContainerRemove(ctx, resp.ID, container.RemoveOptions{Force: true})
+	if tmpName != "" {
+		if out, cpErr := exec.Command("docker", "cp", tmpName, resp.ID+":/payload").CombinedOutput(); cpErr != nil {
+			return fmt.Errorf("helper copy: %s", strings.TrimSpace(string(out)))
+		}
+	}
+	if err := dockerClient.ContainerStart(ctx, resp.ID, container.StartOptions{}); err != nil {
+		return err
+	}
+	statusCh, errCh := dockerClient.ContainerWait(ctx, resp.ID, container.WaitConditionNotRunning)
+	select {
+	case err := <-errCh:
+		if err != nil {
+			return err
+		}
+	case st := <-statusCh:
+		if st.StatusCode != 0 {
+			return fmt.Errorf("helper exited with status %d", st.StatusCode)
+		}
+	}
+	return nil
+}
+
+// writeToVolume writes a file into the server volume while the game container
+// is stopped, so file writes and add-on installs work without starting it.
+func writeToVolume(serverID, logicalPath string, content []byte) error {
+	rel := strings.TrimPrefix(logicalPath, "/")
+	cmd := "mkdir -p \"$(dirname \"$1\")\" && cp /payload \"$1\""
+	return runVolumeHelper(serverID, []string{"sh", "-c", cmd, "_", "/data/" + rel}, content)
+}
+
+func mkdirInVolume(serverID, logicalPath string) error {
+	rel := strings.TrimPrefix(logicalPath, "/")
+	return runVolumeHelper(serverID, []string{"mkdir", "-p", "/data/" + rel}, nil)
+}
+
+func removeInVolume(serverID, logicalPath string) error {
+	rel := strings.TrimPrefix(logicalPath, "/")
+	return runVolumeHelper(serverID, []string{"rm", "-rf", "/data/" + rel}, nil)
+}
+
 func dockerFileWrite(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	cid, err := containerIDFor(id)
@@ -232,11 +313,16 @@ func dockerFileWrite(w http.ResponseWriter, r *http.Request) {
 		out, cpErr := cpCmd.CombinedOutput()
 		os.Remove(tmp.Name())
 		if cpErr != nil {
-			msg := string(out)
-			if msg == "" { msg = err.Error() }
-			if strings.TrimSpace(se) != "" { msg = se }
-			http.Error(w, "write failed: "+msg, http.StatusInternalServerError)
-			return
+			// Stopped containers cannot run exec, and docker cp needs the parent
+			// directory to exist. Write through the data volume instead.
+			if verr := writeToVolume(id, p, []byte(content)); verr != nil {
+				msg := string(out)
+				if msg == "" { msg = err.Error() }
+				if strings.TrimSpace(se) != "" { msg = se }
+				msg = strings.TrimSpace(msg + "; volume write: " + verr.Error())
+				http.Error(w, "write failed: "+msg, http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -257,8 +343,10 @@ func dockerFileDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	_, se, err := execInContainer(cid, []string{"rm", "-rf", containerPath(p)}, "")
 	if err != nil || strings.TrimSpace(se) != "" {
-		http.Error(w, "delete failed: "+se, http.StatusInternalServerError)
-		return
+		if verr := removeInVolume(id, p); verr != nil {
+			http.Error(w, "delete failed: "+se+" "+verr.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)
@@ -278,8 +366,10 @@ func dockerFileMkdir(w http.ResponseWriter, r *http.Request) {
 	}
 	_, se, err := execInContainer(cid, []string{"mkdir", "-p", containerPath(p)}, "")
 	if err != nil || strings.TrimSpace(se) != "" {
-		http.Error(w, "mkdir failed: "+se, http.StatusInternalServerError)
-		return
+		if verr := mkdirInVolume(id, p); verr != nil {
+			http.Error(w, "mkdir failed: "+se+" "+verr.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, getAdminToken, getToken, setAdminToken, setToken } from '@/lib/api';
+import { ApiError, api, getAdminToken, getToken, setAdminToken, setToken } from '@/lib/api';
 import type { RegisterInput, User } from '@/types';
 
 function adminFromToken(token: string | null): { ok: boolean; expiresAt: number } {
@@ -71,11 +71,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const me = await api<any>('/auth/me');
       setUser(mapMe(me));
-    } catch {
-      setToken(null);
-      setAdminToken(null);
-      setUser(null);
-      setAdminExpiresAt(0);
+    } catch (cause) {
+      // Only a rejected session signs the user out. Network or server errors keep the session.
+      if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+        setToken(null);
+        setAdminToken(null);
+        setUser(null);
+        setAdminExpiresAt(0);
+      }
     }
   }, []);
 

@@ -73,6 +73,7 @@ export function ConsoleTab({ server }: { server: Server }) {
   const pausedRef = useRef(paused)
   pausedRef.current = paused
   const atBottomRef = useRef(true)
+  const active = server.status === 'running' || server.status === 'starting'
 
   useEffect(() => {
     const el = scrollContainerRef.current
@@ -88,8 +89,6 @@ export function ConsoleTab({ server }: { server: Server }) {
   useEffect(() => {
     atBottomRef.current = true
   }, [server.id])
-
-  const active = server.status === 'running' || server.status === 'starting'
 
   const append = useCallback(
     (incoming: ConsoleLine[]) => {

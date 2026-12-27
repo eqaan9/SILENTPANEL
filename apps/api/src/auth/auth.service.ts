@@ -106,10 +106,10 @@ export class AuthService {
     if (!ok) throw new UnauthorizedException('Verification failed');
     const adminToken = this.jwt.sign(
       { sub: user.id, email: user.email, role: user.role.name, adminVerified: true },
-      { expiresIn: '15m' },
+      { expiresIn: '12h' },
     );
     await this.audit.log({ userId: user.id, action: 'auth.admin_verified', resource: 'user', resourceId: user.id }).catch(() => {});
-    return { adminToken, expiresAt: new Date(Date.now() + 15 * 60 * 1000), user: { id: user.id, email: user.email, username: user.username, role: user.role.name } };
+    return { adminToken, expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000), user: { id: user.id, email: user.email, username: user.username, role: user.role.name } };
   }
 
   async updateProfile(userId: string, patch: { username?: string; email?: string }) {

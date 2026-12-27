@@ -45,6 +45,10 @@ export function OverviewTab({ server }: { server: Server }) {
     let cancelled = false
     const load = async () => {
       if (document.hidden) return
+      if (server.status !== 'running') {
+        if (!cancelled) setTps(null)
+        return
+      }
       try {
         const res = await api<any>(`/servers/${server.id}/tps`)
         if (!cancelled) setTps(res)
@@ -55,7 +59,7 @@ export function OverviewTab({ server }: { server: Server }) {
     void load()
     const timer = window.setInterval(() => void load(), 15000)
     return () => { cancelled = true; window.clearInterval(timer) }
-  }, [server.id])
+  }, [server.id, server.status])
 
   const config = useMemo(() => serverTelemetryConfig(server), [server])
   const telemetry = useTelemetry(config)
@@ -221,8 +225,12 @@ export function OverviewTab({ server }: { server: Server }) {
         <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
             <dt className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">TPS</dt>
-            <dd className="mt-0.5 text-sm font-semibold text-foreground">{tps?.available ? (tps.tps?.oneMin ?? '—') : 'N/A'}</dd>
-            <p className="mt-0.5 text-[10px] text-muted-foreground">{tps?.available ? '1 min average' : (tps?.reason ?? 'Not collected yet.')}</p>
+            <dd className="mt-0.5 text-sm font-semibold text-foreground">
+              {tps?.available && tps.tps
+                ? `${(tps.tps.oneMin ?? 0).toFixed(1)} / ${(tps.tps.fiveMin ?? 0).toFixed(1)} / ${(tps.tps.fifteenMin ?? 0).toFixed(1)}`
+                : 'N/A'}
+            </dd>
+            <p className="mt-0.5 text-[10px] text-muted-foreground">{tps?.available ? '1m / 5m / 15m' : (tps?.reason ?? 'Start the server to read TPS.')}</p>
           </div>
           <div className="rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
             <dt className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">MSPT</dt>

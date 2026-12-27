@@ -6,7 +6,6 @@ import {
   ChevronsLeft,
   LayoutDashboard,
   Network,
-  Palette,
   Server,
   Settings,
   ShieldCheck,
@@ -190,7 +189,6 @@ export function Sidebar({ workspace, collapsed, onToggleCollapse, mobileOpen, on
         { to: '/admin/nodes', label: 'Nodes', icon: Network, count: data.nodes.length },
         { to: '/admin/users', label: 'Users', icon: Users, count: data.users.length },
         { to: '/admin/settings', label: 'Settings', icon: Settings },
-        { to: '/admin/themes', label: 'Themes', icon: Palette },
       ]
     }
     const mine = data.servers.filter((server) => server.ownerId === user?.id)

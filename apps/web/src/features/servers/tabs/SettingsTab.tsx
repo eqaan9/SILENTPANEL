@@ -83,6 +83,7 @@ export function SettingsTab({ server }: { server: Server }) {
   const toast = useToast()
   const nameId = useId(), descId = useId(), joinId = useId(), motdId = useId(), javaId = useId()
   const iconInputRef = useRef<HTMLInputElement>(null)
+  const coverInputRef = useRef<HTMLInputElement>(null)
   const motdRef = useRef<HTMLTextAreaElement>(null)
   const [form, setForm] = useState(() => formFrom(server))
   const [baseline, setBaseline] = useState(() => formFrom(server))
@@ -90,6 +91,8 @@ export function SettingsTab({ server }: { server: Server }) {
   const [saving, setSaving] = useState(false)
   const [iconBusy, setIconBusy] = useState(false)
   const [iconUrl, setIconUrl] = useState<string | null>(server.iconUrl ?? null)
+  const [coverBusy, setCoverBusy] = useState(false)
+  const [coverUrl, setCoverUrl] = useState<string | null>(server.coverUrl ?? null)
   const [restartRequired, setRestartRequired] = useState(false)
 
   useEffect(() => {
@@ -97,6 +100,7 @@ export function SettingsTab({ server }: { server: Server }) {
     setForm(next)
     setBaseline(next)
     setIconUrl(server.iconUrl ?? null)
+    setCoverUrl(server.coverUrl ?? null)
   }, [server.id])
 
   const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
@@ -185,6 +189,72 @@ export function SettingsTab({ server }: { server: Server }) {
     }
   }
 
+  const resizeCover = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      if (!file.type.startsWith('image/')) return reject(new Error('Choose an image file (PNG, JPG or WebP).'))
+      if (file.size > 8 * 1024 * 1024) return reject(new Error('Image must be 8 MB or smaller.'))
+      const url = URL.createObjectURL(file)
+      const img = new Image()
+      img.onload = () => {
+        URL.revokeObjectURL(url)
+        const maxW = 960
+        const maxH = 540
+        const scale = Math.min(1, maxW / img.width, maxH / img.height)
+        const width = Math.max(1, Math.round(img.width * scale))
+        const height = Math.max(1, Math.round(img.height * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return reject(new Error('Your browser could not resize the image.'))
+        ctx.drawImage(img, 0, 0, width, height)
+        let quality = 0.85
+        let dataUrl = canvas.toDataURL('image/jpeg', quality)
+        while (dataUrl.length > 1_400_000 && quality > 0.4) {
+          quality -= 0.1
+          dataUrl = canvas.toDataURL('image/jpeg', quality)
+        }
+        resolve(dataUrl)
+      }
+      img.onerror = () => {
+        URL.revokeObjectURL(url)
+        reject(new Error('The image could not be read.'))
+      }
+      img.src = url
+    })
+
+  const handleCoverSelect = async (event: ChangeEvent<HTMLInputElement>) => {
+    const original = event.target.files?.[0]
+    event.target.value = ''
+    if (!original) return
+    setCoverBusy(true)
+    try {
+      const dataUrl = await resizeCover(original)
+      await dataApi.updateServer(server.id, { cover: dataUrl })
+      setCoverUrl(dataUrl)
+      toast.success('Server logo updated', 'The new logo now appears on your server card and server header.')
+      await refreshServer(server.id)
+    } catch (cause) {
+      toast.error('Logo upload failed', cause instanceof Error ? cause.message : 'Could not upload the logo.')
+    } finally {
+      setCoverBusy(false)
+    }
+  }
+
+  const handleRemoveCover = async () => {
+    setCoverBusy(true)
+    try {
+      await dataApi.updateServer(server.id, { cover: null })
+      setCoverUrl(null)
+      toast.success('Server logo removed', 'The default cover is shown again.')
+      await refreshServer(server.id)
+    } catch (cause) {
+      toast.error('Could not remove logo', cause instanceof Error ? cause.message : 'Please try again.')
+    } finally {
+      setCoverBusy(false)
+    }
+  }
+
   const validate = () => {
     const next: Record<string, string | undefined> = {}
     const name = form.name.trim()
@@ -257,7 +327,7 @@ export function SettingsTab({ server }: { server: Server }) {
             <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-secondary/50 text-primary"><ImageIcon className="size-4" aria-hidden="true" /></span>
             <div>
               <h2 id="appearance-heading" className="section-title">Server appearance</h2>
-              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">The icon and MOTD are real Minecraft server settings. The decorative cover on this panel is separate from your server icon.</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">The icon and MOTD are real Minecraft server settings. You can also upload your own logo for the server card and header.</p>
             </div>
           </div>
           <div className="mt-5 grid gap-5 lg:grid-cols-[210px_minmax(0,1fr)]">
@@ -333,6 +403,34 @@ export function SettingsTab({ server }: { server: Server }) {
                 </div>
               </div>
             </div>
+          </div>
+
+          <div className="mt-5 rounded-[var(--radius-card)] border border-border bg-secondary/25 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-foreground">Server logo</p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">Shown on your server card and server header. Any PNG, JPG or WebP image works. The image is resized in your browser before upload.</p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button type="button" variant="secondary" size="sm" onClick={() => coverInputRef.current?.click()} loading={coverBusy}>
+                  {!coverBusy ? <Upload className="size-3.5" aria-hidden="true" /> : null}
+                  {coverUrl ? 'Replace logo' : 'Upload logo'}
+                </Button>
+                {coverUrl ? (
+                  <Button type="button" variant="danger-ghost" size="sm" onClick={() => void handleRemoveCover()} disabled={coverBusy}>
+                    <Trash2 className="size-3.5" aria-hidden="true" /> Remove
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+            <div className="mt-3 h-24 overflow-hidden rounded-xl border border-border bg-card sm:h-28">
+              {coverUrl || server.cover ? (
+                <img src={coverUrl || server.cover || ''} alt="Server logo preview" className="size-full object-cover" />
+              ) : (
+                <span className="flex size-full items-center justify-center text-muted-foreground"><ImageIcon className="size-6" aria-hidden="true" /></span>
+              )}
+            </div>
+            <input ref={coverInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(event) => void handleCoverSelect(event)} aria-hidden="true" tabIndex={-1} />
           </div>
         </section>
 

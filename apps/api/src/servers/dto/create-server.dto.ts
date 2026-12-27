@@ -61,6 +61,10 @@ export class UpdateServerSettingsDto {
 
   @IsOptional()
   @IsString()
+  coverUrl?: string | null;
+
+  @IsOptional()
+  @IsString()
   joinAddress?: string;
 
   @IsOptional()
@@ -85,6 +89,13 @@ export class UpdateServerSettingsDto {
   @IsOptional()
   @IsString()
   startupCmd?: string;
+
+  @IsOptional()
+  @IsString()
+  javaFlags?: string;
+
+  @IsOptional()
+  autoRestart?: boolean;
 
   @IsOptional()
   @IsObject()

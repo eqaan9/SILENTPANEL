@@ -62,7 +62,14 @@ const SOFTWARE_MAP: Record<string, ServerSoftware> = {
   waterfall: 'Paper',
 };
 
-const COVERS = ['/images/cover-ember.png', '/images/cover-frost.png', '/images/cover-void.png', '/images/cover-jade.png'];
+const COVERS = [
+  '/images/cover-ember.png',
+  '/images/cover-frost.png',
+  '/images/cover-north.png',
+  '/images/cover-canyon.png',
+  '/images/cover-dunes.png',
+  '/images/cover-reef.png',
+];
 
 function defaultSettings(): PanelSettings {
   return {
@@ -203,7 +210,8 @@ function mapServerBase(raw: any): Server {
     diskGb: Math.round((raw.diskMb || 0) / 1024),
     joinAddress,
     port,
-    cover: COVERS[hash % COVERS.length],
+    cover: settings.coverUrl || COVERS[hash % COVERS.length],
+    coverUrl: settings.coverUrl || null,
     createdAt: parseTime(raw.createdAt, Date.now()),
     startedAt: raw.state === 'running' ? parseTime(raw.lastStateChange, null as any) || Date.now() : null,
     players: { online: 0, max: Number(props.maxPlayers) || 20 },
@@ -585,6 +593,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (patch.joinAddress !== undefined) body.joinAddress = patch.joinAddress;
         if (patch.description !== undefined) body.description = patch.description;
         if (patch.iconUrl !== undefined) body.iconUrl = patch.iconUrl;
+        if (patch.cover !== undefined) body.coverUrl = patch.cover;
         if (patch.memoryMb !== undefined) body.memoryMb = patch.memoryMb;
         if (patch.cpuCores !== undefined) body.cpuLimit = patch.cpuCores;
         if (patch.diskGb !== undefined) body.diskMb = patch.diskGb * 1024;

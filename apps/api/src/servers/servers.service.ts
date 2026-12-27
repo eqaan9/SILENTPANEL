@@ -26,7 +26,10 @@ const DEFAULT_PROPERTIES = {
   maxPlayers: 20,
   difficulty: 'normal',
   gamemode: 'survival',
-  viewDistance: 10,
+  // Lower view and simulation distance keeps the server at 20 TPS on small plans.
+  viewDistance: 6,
+  simulationDistance: 5,
+  syncChunkWrites: false,
   onlineMode: true,
   pvp: true,
   hardcore: false,
@@ -243,12 +246,16 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       // Caller loads allocations separately when restarting an existing container.
     }
     for (const a of allocs) ports['25565/tcp'] = String(a.port);
+    const initialMemory = Math.min(512, Math.max(128, Math.floor(server.memoryMb / 4)));
     const env = [
       'EULA=TRUE',
       'OVERRIDE_SERVER_PROPERTIES=FALSE',
       `TYPE=${SOFTWARE_TYPES[String(server.software).toLowerCase()] ?? String(server.software).toUpperCase()}`,
       `VERSION=${server.version}`,
       `MEMORY=${server.memoryMb}M`,
+      `INIT_MEMORY=${initialMemory}M`,
+      // Aikar's flags are the standard G1GC profile for Paper/Spigot servers.
+      'USE_AIKAR_FLAGS=true',
       'ENABLE_RCON=TRUE',
       `RCON_PASSWORD=${rconPassword}`,
       `RCON_PORT=25575`,
@@ -285,6 +292,15 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     return prisma.server.update({ where: { id }, data: { state, lastStateChange: new Date() } });
   }
 
+  // Keep view and simulation distance inside a range that holds 20 TPS on small plans.
+  private performanceProps(server: any) {
+    const props: any = { ...DEFAULT_PROPERTIES, ...((server.settings as any)?.properties ?? {}) };
+    if (!Number.isFinite(Number(props.viewDistance)) || Number(props.viewDistance) > 8) props.viewDistance = 6;
+    if (!Number.isFinite(Number(props.simulationDistance)) || Number(props.simulationDistance) > 6) props.simulationDistance = 5;
+    props.syncChunkWrites = false;
+    return props;
+  }
+
   async start(id: string, userId?: string, isAdmin?: boolean, role = 'customer') {
     const server = await this.canDo(id, userId as string, role, 'power');
     if (server.suspended) throw new BadRequestException('Server is suspended');
@@ -298,7 +314,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
         await prisma.server.update({ where: { id }, data: { containerId: res.containerId } });
         server.containerId = res.containerId;
       }
-      const props = { ...DEFAULT_PROPERTIES, ...((server.settings as any)?.properties ?? {}) };
+      const props = this.performanceProps(server);
       await this.writeServerProperties(server, props).catch(() => {});
       await this.agent.startServer(server.nodeId, id);
       const st = await this.agent.stateServer(server.nodeId, id);
@@ -328,7 +344,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     const server = await this.canDo(id, userId as string, role, 'power');
     await this.updateState(id, 'starting');
     try {
-      const props = { ...DEFAULT_PROPERTIES, ...((server.settings as any)?.properties ?? {}) };
+      const props = this.performanceProps(server);
       await this.writeServerProperties(server, props).catch(() => {});
       await this.agent.restartServer(server.nodeId, id);
       const st = await this.agent.stateServer(server.nodeId, id);
@@ -488,6 +504,18 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     if (data.description !== undefined) nextSettings.description = String(data.description).slice(0, 300);
     if (data.javaFlags !== undefined) nextSettings.javaFlags = String(data.javaFlags).slice(0, 200);
     if (data.autoRestart !== undefined) nextSettings.autoRestart = Boolean(data.autoRestart);
+    if (data.coverUrl !== undefined) {
+      const rawCover = data.coverUrl === null ? '' : String(data.coverUrl).trim();
+      if (!rawCover) {
+        delete nextSettings.coverUrl;
+      } else {
+        const isDataImage = /^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawCover);
+        const isHttpsImage = /^https:\/\/[^\s]+$/i.test(rawCover);
+        if (!isDataImage && !isHttpsImage) throw new BadRequestException('Logo must be a PNG, JPG or WebP image.');
+        if (rawCover.length > 1_600_000) throw new BadRequestException('Logo image is too large. Choose a smaller image.');
+        nextSettings.coverUrl = rawCover;
+      }
+    }
     const update: any = { settings: nextSettings };
     if (data.name !== undefined) {
       const name = String(data.name).trim();
@@ -523,6 +551,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     const map: Record<string, string> = {
       motd: 'motd', maxPlayers: 'max-players', difficulty: 'difficulty', gamemode: 'gamemode',
       viewDistance: 'view-distance', onlineMode: 'online-mode', pvp: 'pvp', hardcore: 'hardcore',
+      syncChunkWrites: 'sync-chunk-writes',
       whitelist: 'white-list', simulationDistance: 'simulation-distance', levelName: 'level-name',
       levelSeed: 'level-seed', allowNether: 'allow-nether', spawnProtection: 'spawn-protection',
     };

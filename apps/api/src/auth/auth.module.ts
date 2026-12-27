@@ -28,7 +28,7 @@ export function jwtSecretFromConfig(config: ConfigService): string {
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         secret: jwtSecretFromConfig(config),
-        signOptions: { expiresIn: '15m' },
+        signOptions: { expiresIn: '30d' },
       }),
     }),
   ],

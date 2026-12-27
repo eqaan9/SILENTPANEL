@@ -6,15 +6,16 @@ import { execSync } from 'child_process';
 import { prisma } from '../prisma';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { AgentClientService } from '../agent/agent-client.service';
-import { ServersService } from '../servers/servers.service';
 
 const MODRINTH = 'https://api.modrinth.com/v2';
 const CF_BASE = 'https://api.curseforge.com/v1';
 const MC_GAME_ID = 432;
+const PLUGIN_LOADERS = ['paper', 'spigot', 'purpur', 'bukkit', 'folia'];
+const MOD_LOADERS = ['fabric', 'forge', 'neoforge', 'quilt'];
 
 @Injectable()
 export class MarketplaceService {
-  constructor(private readonly integrations: IntegrationsService, private readonly agent: AgentClientService, private readonly servers: ServersService) {}
+  constructor(private readonly integrations: IntegrationsService, private readonly agent: AgentClientService) {}
 
   private async cfKey(userId?: string): Promise<string> {
     if (process.env.CURSEFORGE_API_KEY) return process.env.CURSEFORGE_API_KEY;
@@ -30,12 +31,16 @@ export class MarketplaceService {
     const limit = Math.min(params.limit ?? 20, 50);
     const type = params.type === 'mod' ? 'mod' : 'plugin';
     if (provider === 'modrinth') {
-      const pluginLoaders = ['paper', 'spigot', 'purpur', 'bukkit', 'folia'];
-      const modLoaders = ['fabric', 'forge', 'neoforge', 'quilt'];
-      const allowed = type === 'plugin' ? pluginLoaders : modLoaders;
-      const loader = params.loader && allowed.includes(params.loader) ? params.loader : null;
+      // Plugins that list bukkit or spigot still work on Paper and Purpur, so
+      // the loader facet is a group (OR) for plugin servers.
+      const requested = String(params.loader ?? '').toLowerCase();
+      const loaders = type === 'plugin'
+        ? PLUGIN_LOADERS
+        : requested && MOD_LOADERS.includes(requested)
+          ? [requested]
+          : MOD_LOADERS;
       const facets: string[][] = [];
-      facets.push(loader ? [`categories:${loader}`] : allowed.map((l) => `categories:${l}`));
+      facets.push(loaders.map((l) => `categories:${l}`));
       if (params.gameVersion) facets.push([`versions:${params.gameVersion}`]);
       const url = `${MODRINTH}/search?query=${encodeURIComponent(q)}&limit=${limit}&index=downloads&facets=${encodeURIComponent(JSON.stringify(facets))}`;
       const res = await fetch(url);
@@ -105,7 +110,11 @@ export class MarketplaceService {
       let url = `${MODRINTH}/project/${id}/version`;
       const qs: string[] = [];
       if (params.gameVersion) qs.push(`game_versions=${JSON.stringify([params.gameVersion])}`);
-      if (params.loader) qs.push(`loaders=${JSON.stringify([params.loader])}`);
+      if (params.loader) {
+        const loader = String(params.loader).toLowerCase();
+        const loaders = MOD_LOADERS.includes(loader) ? [loader] : PLUGIN_LOADERS;
+        qs.push(`loaders=${JSON.stringify(loaders)}`);
+      }
       if (qs.length) url += `?${qs.join('&')}`;
       const res = await fetch(url);
       if (!res.ok) throw new NotFoundException('Versions not found');
@@ -164,12 +173,7 @@ export class MarketplaceService {
     if (body.type === 'modpack') {
       return this.installModpack(serverId, s, body, userId, isAdmin);
     }
-    const wasRunning = s.state === 'running' && !!s.containerId;
-    if (!wasRunning) {
-      try { await this.servers.start(serverId, userId, isAdmin, 'customer'); }
-      catch (e: any) { throw new BadRequestException(`Could not start server for install: ${e?.message ?? e}`); }
-    }
-    try {
+    {
     let versionId = body.versionId ? this.sanitizeId(body.versionId) : undefined;
     const type = body.type === 'plugin' ? 'plugin' : 'mod';
     // resolve version
@@ -202,16 +206,18 @@ export class MarketplaceService {
 
     // download file
     const res = await fetch(downloadUrl);
-    if (!res.ok) throw new BadRequestException('Failed to download file');
+    if (!res.ok) throw new BadRequestException(`Failed to download file from the provider (HTTP ${res.status})`);
     const buf = Buffer.from(await res.arrayBuffer());
-    const MAX = 5 * 1024 * 1024;
-    if (buf.length === 0 || buf.length > MAX) throw new BadRequestException('File size not allowed');
+    const MAX = 9 * 1024 * 1024;
+    if (buf.length === 0) throw new BadRequestException('The provider returned an empty file');
+    if (buf.length > MAX) throw new BadRequestException(`File is too large (${(buf.length / (1024 * 1024)).toFixed(1)} MB). The limit is 9 MB.`);
     const b64 = buf.toString('base64');
 
     const dir = type === 'plugin' ? '/plugins' : '/mods';
-    await this.agent.fileMkdir(s.nodeId, serverId, dir).catch(() => {});
     const filePath = `${dir}/${filename}`;
     try {
+      // The node agent writes through the container or its data volume, so the
+      // server does not need to be started for an install.
       await this.agent.fileWrite(s.nodeId, serverId, filePath, '', b64);
     } catch (e: any) {
       throw new BadRequestException(e?.message || 'Failed to write file to server');
@@ -228,8 +234,6 @@ export class MarketplaceService {
               data: { serverId, provider: body.provider, projectId, versionId: String(versionId), name: filename || projectId },
     });
     return r2;
-    } finally {
-      if (!wasRunning) await this.servers.stop(serverId, userId, isAdmin, 'customer').catch(() => {});
     }
   }
 
@@ -314,11 +318,7 @@ export class MarketplaceService {
     }
     if (!downloadUrl || !/^https:\/\//i.test(downloadUrl)) throw new BadRequestException('No download URL available');
 
-    const wasRunning = s.state === 'running' && !!s.containerId;
-    if (!wasRunning) {
-      try { await this.servers.start(serverId, userId, isAdmin, 'customer'); }
-      catch (e: any) { throw new BadRequestException(`Could not start server for install: ${e?.message ?? e}`); }
-    }
+    void s;
 
     let tmpRoot: string | undefined;
     try {
@@ -413,7 +413,6 @@ export class MarketplaceService {
     });
     } finally {
       if (tmpRoot) { try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {} }
-      if (!wasRunning) await this.servers.stop(serverId, userId, isAdmin, 'customer').catch(() => {});
     }
   }
 }
