@@ -25,6 +25,17 @@ function isIPv6(value: string) {
   return value.includes(':') && !value.includes(' ') && /^[0-9a-fA-F:]+$/.test(value) && value !== '::1';
 }
 
+// Accept a public IP address or a full hostname as a DNS target. Short VPS
+// names such as "papaya" are rejected because they are not valid DNS targets.
+function parseTarget(value: unknown): { recordType: 'A' | 'AAAA' | 'CNAME'; content: string; targetHost: string | null } | null {
+  const raw = String(value ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
+  if (!raw) return null;
+  if (isIPv4(raw)) return { recordType: 'A', content: raw, targetHost: null };
+  if (isIPv6(raw)) return { recordType: 'AAAA', content: raw, targetHost: null };
+  if (HOST_PATTERN.test(raw)) return { recordType: 'CNAME', content: raw, targetHost: raw };
+  return null;
+}
+
 export interface DomainDestination {
   method: 'direct' | 'playit';
   configured: boolean;
@@ -97,16 +108,25 @@ export class ServerDomainsService {
       };
     }
 
-    const candidateRaw = String(server.node?.publicAddress || server.node?.hostname || '').trim().toLowerCase();
-    const hasDirectAddress = Boolean(candidateRaw) && server.node?.connectionMode === 'direct';
-    if (!hasDirectAddress) {
+    // Prefer a real IP address (node public address or allocation IP) over a
+    // hostname, and never use a short VPS name as a CNAME target.
+    const candidates = [server.node?.publicAddress, primary?.ip, server.node?.hostname];
+    let chosen: ReturnType<typeof parseTarget> = null;
+    for (const value of candidates) {
+      const parsed = parseTarget(value);
+      if (parsed) { chosen = parsed; break; }
+    }
+    const hasDirectAddress = Boolean(chosen) && server.node?.connectionMode === 'direct';
+    if (!hasDirectAddress || !chosen) {
       return {
         method, configured: false, ready: false, recordType: null, content: null, targetHost: null,
         port: primary?.port ?? null, localAddress, warnings,
-        reason: 'This node is not publicly reachable directly (outbound-only or no public address). Cloudflare DNS only maps a name; it does not create a public IP or tunnel. Configure a Playit tunnel or set a direct public address on the node first.',
+        reason: 'This node has no usable public IP for a direct DNS record (outbound-only, no public address, or only a local VPS name). Select a target below or enter the server IP manually. Cloudflare DNS does not create a public IP or tunnel.',
       };
     }
-    const recordType: 'A' | 'AAAA' | 'CNAME' = isIPv4(candidateRaw) ? 'A' : isIPv6(candidateRaw) ? 'AAAA' : 'CNAME';
+    const recordType = chosen.recordType;
+    const candidateRaw = chosen.content;
+    const targetHost = chosen.targetHost;
     const port = Number(primary?.port ?? 25565);
     if (!nodeOnline) warnings.push(`Node "${server.node.name}" is offline. Players cannot join until the node is online.`);
     if (!serverRunning) warnings.push(`The Minecraft server is ${server.state}. Players cannot join until it is running.`);
@@ -114,7 +134,7 @@ export class ServerDomainsService {
     warnings.push('The panel cannot test inbound reachability for direct nodes. Test the join address from a real Minecraft client.');
     return {
       method, configured: true, ready: nodeOnline && serverRunning, recordType, content: candidateRaw,
-      targetHost: recordType === 'CNAME' ? candidateRaw : null, port, localAddress, warnings,
+      targetHost, port, localAddress, warnings,
       reason: nodeOnline && serverRunning ? null : !nodeOnline ? `Node "${server.node.name}" is offline.` : `The server is ${server.state}. Start the server before players join.`,
     };
   }
@@ -157,6 +177,22 @@ export class ServerDomainsService {
     const domain = server.customDomain;
     const joinable = Boolean(domain?.joinable && destination.ready && server.state === 'running');
     const warnings = [...destination.warnings];
+    // Targets the user can pick in the DNS form: server/node IPs and Playit tunnels.
+    const primaryAlloc = (server.allocations ?? []).find((a: any) => a.id === server.primaryAllocationId) ?? (server.allocations ?? [])[0] ?? null;
+    const primaryPort = Number(primaryAlloc?.port ?? 25565);
+    const targets: { value: string; type: 'A' | 'AAAA' | 'CNAME'; port: number; label: string; source: string }[] = [];
+    const addTarget = (value: any, port: number, label: string, source: string) => {
+      const parsed = parseTarget(value);
+      if (!parsed) return;
+      if (targets.some((item) => item.value === parsed.content && item.port === port)) return;
+      targets.push({ value: parsed.content, type: parsed.recordType, port, label, source });
+    };
+    addTarget(server.node?.publicAddress, primaryPort, 'Node public address', 'node');
+    addTarget(primaryAlloc?.ip, primaryPort, 'Server allocation IP', 'allocation');
+    addTarget(server.node?.hostname, primaryPort, 'Node hostname', 'node');
+    for (const tunnel of server.tunnels ?? []) {
+      if (tunnel.hostname) addTarget(tunnel.hostname, Number(tunnel.port) || 25565, `Playit tunnel${tunnel.verified ? '' : ' (not verified)'}`, 'playit');
+    }
     if (!connected) warnings.push('Connect a scoped Cloudflare API token (Zone:Read and DNS:Edit) to manage DNS records for this server.');
     if (destination.configured && destination.port && destination.port !== 25565) {
       warnings.push(`This server uses port ${destination.port} (not 25565). An SRV record is managed for ${domain?.hostname ?? 'your subdomain'} when a hostname destination is available, and the join address includes the port.`);
@@ -169,6 +205,7 @@ export class ServerDomainsService {
       zones,
       domain: this.shapeDomain(domain),
       connection: destination,
+      targets,
       joinable,
       joinAddress: domain?.joinAddress ?? null,
       srvRequired: Boolean(destination.port && destination.port !== 25565),
@@ -219,7 +256,7 @@ export class ServerDomainsService {
     return { hostname, zoneId: zone.id, zoneName: zone.name, zoneStatus: zone.status ?? null, accessible: true };
   }
 
-  async connect(serverId: string, body: { hostname?: string; subdomain?: string; domain?: string; proxied?: boolean }, userId: string, isAdmin: boolean) {
+  async connect(serverId: string, body: { hostname?: string; subdomain?: string; domain?: string; proxied?: boolean; target?: string; port?: number | string }, userId: string, isAdmin: boolean) {
     const server = await this.loadServer(serverId, userId, isAdmin);
     const connected = await this.tokenConnected(userId);
     if (!connected) throw new BadRequestException('Connect a scoped Cloudflare API token first.');
@@ -230,22 +267,43 @@ export class ServerDomainsService {
     if (!zone) throw new BadRequestException(`No Cloudflare zone accessible with this token matches ${hostname}. Verify access before creating DNS records.`);
 
     const destination = await this.resolveDestination(server);
-    if (!destination.configured || !destination.recordType || !destination.content) {
-      throw new BadRequestException(`${destination.reason ?? 'No working connection method is configured.'} Cloudflare DNS does not create a public IP or tunnel, so the custom domain cannot be joined until a connection method is ready.`);
+    const customRaw = String(body?.target ?? '').trim();
+    const customTarget = customRaw ? parseTarget(customRaw) : null;
+    if (customRaw && !customTarget) {
+      throw new BadRequestException('Enter a valid public IPv4/IPv6 address or a full hostname such as mc.example.com. Short VPS names are not valid DNS targets.');
     }
+    if (!customTarget && (!destination.configured || !destination.recordType || !destination.content)) {
+      throw new BadRequestException(`${destination.reason ?? 'No working connection method is configured.'} Pick a DNS target or enter the server IP directly.`);
+    }
+    const recordType = customTarget?.recordType ?? destination.recordType!;
+    const content = customTarget?.content ?? destination.content!;
+    const targetHost = customTarget ? customTarget.targetHost : destination.targetHost;
+
+    let port = destination.port;
+    if (body?.port !== undefined && body?.port !== null && String(body.port).trim() !== '') {
+      const parsedPort = Number(body.port);
+      if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+        throw new BadRequestException('Port must be a number between 1 and 65535.');
+      }
+      port = parsedPort;
+    }
+    if (!port) port = Number(body?.port ?? 25565);
+
     const warnings = [...destination.warnings];
+    if (customTarget) {
+      warnings.push(`The DNS record points to the target you selected (${content}${port !== 25565 ? `:${port}` : ''}). Confirm that this address and port reach the Minecraft server.`);
+    }
     let proxied = false;
     if (body?.proxied) {
       warnings.push('Cloudflare proxy (orange cloud) only proxies HTTP/HTTPS traffic. Minecraft uses TCP, so the record was saved as DNS only.');
     }
 
-    const dnsBody: any = { type: destination.recordType, name: hostname, content: destination.content, ttl: 1, proxied };
+    const dnsBody: any = { type: recordType, name: hostname, content, ttl: 1, proxied };
     const main = await this.cf.upsertDnsRecord(userId, zone.id, dnsBody);
 
     let srvRecordId: string | null = null;
     let srvTarget: string | null = null;
-    const port = destination.port;
-    if (destination.targetHost && port && port !== 25565) {
+    if (targetHost && port && port !== 25565) {
       const srvName = `_minecraft._tcp.${hostname}`;
       const srv = await this.cf.upsertDnsRecord(userId, zone.id, {
         type: 'SRV',
@@ -256,37 +314,39 @@ export class ServerDomainsService {
           port,
           proto: '_tcp',
           service: '_minecraft',
-          target: destination.targetHost,
+          target: targetHost,
           weight: 5,
           priority: 0,
         },
       });
       srvRecordId = srv.record?.id ?? null;
-      srvTarget = destination.targetHost;
+      srvTarget = targetHost;
     }
 
-    const joinable = Boolean(destination.ready && server.state === 'running');
+    const connectionReady = customTarget ? true : destination.ready;
+    const joinable = Boolean(connectionReady && server.state === 'running');
+    const lastError = joinable ? null : (server.state === 'running' ? destination.reason : `The server is ${server.state}. Start the server before players join.`);
     const joinAddress = port && port !== 25565 ? `${hostname}:${port}` : hostname;
     const domain = await prisma.serverDomain.upsert({
       where: { serverId },
       update: {
         userId, hostname, zoneId: zone.id, zoneName: zone.name,
-        recordType: destination.recordType, recordContent: destination.content, recordId: main.record?.id ?? null,
+        recordType, recordContent: content, recordId: main.record?.id ?? null,
         srvRecordId, srvTarget, proxied: false,
         status: joinable ? 'active' : 'pending',
         joinable,
         joinAddress,
-        lastError: destination.reason,
+        lastError,
         lastCheckedAt: new Date(),
       },
       create: {
         serverId, userId, hostname, zoneId: zone.id, zoneName: zone.name,
-        recordType: destination.recordType, recordContent: destination.content, recordId: main.record?.id ?? null,
+        recordType, recordContent: content, recordId: main.record?.id ?? null,
         srvRecordId, srvTarget, proxied: false,
         status: joinable ? 'active' : 'pending',
         joinable,
         joinAddress,
-        lastError: destination.reason,
+        lastError,
         lastCheckedAt: new Date(),
       },
     });
@@ -305,8 +365,8 @@ export class ServerDomainsService {
       warnings,
       connection: destination,
       message: joinable
-        ? `DNS record created. Join address: ${joinAddress}`
-        : `DNS record created, but the server is not joinable yet: ${destination.reason ?? 'the underlying connection is not ready.'} Do not share this address until the connection method is ready.`,
+        ? `DNS record created. ${recordType} ${hostname} → ${content}${port !== 25565 ? `, port ${port}` : ''}. Join address: ${joinAddress}`
+        : `DNS record created (${recordType} ${hostname} → ${content}), but the server is not joinable yet: ${lastError ?? 'the server must be running.'} Do not share this address until the server is running.`,
     };
   }
 
@@ -336,7 +396,12 @@ export class ServerDomainsService {
     }
     const destination = await this.resolveDestination(server);
     const recordOk = String(main.content ?? main.data?.target ?? '').toLowerCase() === String(domain.recordContent ?? '').toLowerCase();
-    const joinable = Boolean(recordOk && destination.ready && server.state === 'running');
+    // A saved record with a target chosen by the user (not the automatic
+    // destination) is valid once the server is running and DNS matches.
+    const sameAsDestination = String(destination.content ?? '').toLowerCase() === String(domain.recordContent ?? '').toLowerCase()
+      && destination.recordType === domain.recordType;
+    const connectionReady = sameAsDestination ? destination.ready : true;
+    const joinable = Boolean(recordOk && connectionReady && server.state === 'running');
     const updated = await prisma.serverDomain.update({
       where: { id: domain.id },
       data: {
@@ -346,7 +411,7 @@ export class ServerDomainsService {
         status: joinable ? 'active' : recordOk ? 'pending' : 'error',
         joinable,
         lastCheckedAt: new Date(),
-        lastError: joinable ? null : !recordOk ? 'DNS record points to a different destination than the configured connection.' : destination.reason,
+        lastError: joinable ? null : !recordOk ? 'DNS record points to a different destination than the configured connection.' : (sameAsDestination ? destination.reason : `The server is ${server.state}. Start the server before players join.`),
       },
     });
     if (joinable && updated.joinAddress) {

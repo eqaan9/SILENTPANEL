@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, CheckCircle2, Cloud, ExternalLink, Info, Link2, RefreshCw, Save, ShieldCheck, Trash2, Unlink } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/badges-reexport'
-import { Field, Input } from '@/components/ui/input'
+import { Field, Input, Select } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { CopyButton } from '@/components/ui/helpers'
 import { useToast } from '@/store/ToastProvider'
@@ -20,6 +20,10 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
   const [verifiedZone, setVerifiedZone] = useState<any>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [confirmAction, setConfirmAction] = useState<'disconnect' | 'remove' | null>(null)
+  const [targetChoice, setTargetChoice] = useState('auto')
+  const [customTarget, setCustomTarget] = useState('')
+  const [targetPort, setTargetPort] = useState('')
+  const initializedFor = useRef<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -28,6 +32,15 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
       const res: any = await api(`/servers/${server.id}/custom-domain`)
       setStatus(res)
       if (res.domain?.hostname) setHostname((current) => current || res.domain.hostname)
+      if (initializedFor.current !== server.id) {
+        initializedFor.current = server.id
+        const savedTarget = res.domain?.recordContent ? String(res.domain.recordContent).toLowerCase() : ''
+        if (savedTarget) setTargetChoice(savedTarget)
+        const join = String(res.domain?.joinAddress ?? '')
+        const portMatch = join.match(/:(\d{2,5})$/)
+        if (portMatch) setTargetPort(portMatch[1])
+        else if (res.connection?.port) setTargetPort(String(res.connection.port))
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load custom domain status.')
     } finally {
@@ -80,11 +93,26 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
 
   const connectDomain = async () => {
     if (!hostname.trim()) return
+    if (targetChoice === '__custom' && !customTarget.trim()) {
+      toast.error('Target required', 'Enter the IP address or hostname you want the DNS record to point to.')
+      return
+    }
+    const body: any = { hostname: hostname.trim(), proxied: false }
+    if (targetChoice === '__custom') body.target = customTarget.trim()
+    else if (targetChoice !== 'auto') body.target = targetChoice
+    if (targetPort.trim()) {
+      const portNum = Number(targetPort.trim())
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+        toast.error('Invalid port', 'Port must be a number between 1 and 65535.')
+        return
+      }
+      body.port = portNum
+    }
     setBusy('connect')
     try {
       const res: any = await api(`/servers/${server.id}/custom-domain/connect`, {
         method: 'POST',
-        body: { hostname: hostname.trim(), proxied: false },
+        body,
       })
       toast.success(res?.domain ? 'DNS records saved' : 'Domain configured', res?.message ?? 'Cloudflare DNS records were created or updated.')
       await load()
@@ -157,9 +185,22 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
   const domain = status.domain
   const connection = status.connection ?? {}
   const zones: any[] = status.zones ?? []
+  const targets: any[] = status.targets ?? []
+  const knownTargets = new Set(targets.map((item: any) => item.value))
   const joinable = Boolean(status.joinable)
   const joinAddress: string | null = status.joinAddress ?? null
   const srvRequired = Boolean(status.srvRequired)
+
+  const handleTargetChange = (value: string) => {
+    setTargetChoice(value)
+    if (value === 'auto') {
+      setTargetPort(connection.port ? String(connection.port) : '')
+    } else if (value !== '__custom') {
+      const found = targets.find((item: any) => item.value === value)
+      if (found) setTargetPort(String(found.port))
+    }
+  }
+  const targetMissing = targetChoice === '__custom' && !customTarget.trim()
 
   return (
     <div className="space-y-5">
@@ -256,7 +297,7 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
 
       <section className="panel p-5 sm:p-6">
         <h2 className="section-title">Domain &amp; DNS records</h2>
-        <p className="mt-1 text-xs text-muted-foreground">Verify access to the DNS zone, then create or update the record for a subdomain such as play.example.com. Proxying is disabled because Minecraft uses a non-HTTP protocol.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Verify access to the DNS zone, then create or update the record for a subdomain such as play.example.com. You choose the target IP or hostname and the port. Proxying is disabled because Minecraft uses a non-HTTP protocol.</p>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
           <Field label="Subdomain / full hostname" hint={zones.length ? 'Pick a zone above or type the full hostname, for example play.example.com.' : 'Enter the hostname, for example play.example.com.'}>
@@ -270,10 +311,72 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
           <Button variant="secondary" onClick={() => void verifyZone()} loading={busy === 'zone'} disabled={busy !== null || !status.connected || !hostname.trim()}>
             Verify zone access
           </Button>
-          <Button variant="primary" onClick={() => void connectDomain()} loading={busy === 'connect'} disabled={busy !== null || !status.connected || !hostname.trim() || !verifiedZone}>
+          <Button variant="primary" onClick={() => void connectDomain()} loading={busy === 'connect'} disabled={busy !== null || !status.connected || !hostname.trim() || !verifiedZone || targetMissing}>
             <Link2 className="size-4" aria-hidden="true" /> {domain ? 'Update DNS records' : 'Create DNS record'}
           </Button>
         </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
+          <Field label="DNS target (IP or hostname)" hint="Pick the server IP, a Playit tunnel, or any other IP or hostname. The panel never uses a short VPS name as the target.">
+            <Select value={targetChoice} onChange={(event) => handleTargetChange(event.target.value)} disabled={busy !== null || !status.connected}>
+              <option value="auto">Automatic (use the connection method)</option>
+              {targets.map((item: any) => (
+                <option key={`${item.source}-${item.value}-${item.port}`} value={item.value}>
+                  {item.label}: {item.value}{item.port !== 25565 ? `:${item.port}` : ''}
+                </option>
+              ))}
+              {domain?.recordContent && !knownTargets.has(String(domain.recordContent).toLowerCase()) ? (
+                <option value={String(domain.recordContent).toLowerCase()}>Current target: {domain.recordContent}</option>
+              ) : null}
+              <option value="__custom">Custom IP or hostname…</option>
+            </Select>
+          </Field>
+          <Field label="Port" hint="Default is 25565. Use the Playit or server port if different.">
+            <Input
+              value={targetPort}
+              onChange={(event) => setTargetPort(event.target.value.replace(/[^0-9]/g, '').slice(0, 5))}
+              placeholder="25565"
+              inputMode="numeric"
+              disabled={busy !== null || !status.connected}
+            />
+          </Field>
+        </div>
+
+        {targetChoice === '__custom' ? (
+          <div className="mt-3 max-w-md">
+            <Field label="Custom target" hint="Enter a public IPv4 or IPv6 address, or a full hostname such as mc.example.com.">
+              <Input
+                value={customTarget}
+                onChange={(event) => setCustomTarget(event.target.value)}
+                placeholder="203.0.113.10 or mc.example.com"
+                disabled={busy !== null || !status.connected}
+                autoCapitalize="none"
+                spellCheck={false}
+              />
+            </Field>
+          </div>
+        ) : null}
+
+        {(() => {
+          const previewTarget = targetChoice === 'auto'
+            ? String(connection.content ?? 'not set')
+            : targetChoice === '__custom'
+              ? (customTarget.trim() || 'not set')
+              : targetChoice
+          const previewType = targetChoice === 'auto'
+            ? String(connection.recordType ?? 'A / CNAME')
+            : /^\d{1,3}(\.\d{1,3}){3}$/.test(previewTarget)
+              ? 'A'
+              : previewTarget.includes(':')
+                ? 'AAAA'
+                : 'CNAME'
+          const previewPort = targetPort.trim() || String(connection.port ?? 25565)
+          return (
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              Record preview: <span className="font-mono text-foreground">{hostname.trim() || 'play.example.com'}</span> → type <span className="font-mono text-foreground">{previewType}</span>, target <span className="font-mono text-foreground">{previewTarget}</span>, port <span className="font-mono text-foreground">{previewPort}</span>
+            </p>
+          )
+        })()}
 
         {verifiedZone ? (
           <p className="mt-3 flex items-center gap-2 rounded-[var(--radius-control)] border border-success/25 bg-success/8 px-3 py-2 text-xs text-success">
@@ -336,7 +439,7 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
 
             <div className="mt-4 flex flex-wrap gap-2">
               <Button variant="secondary" size="sm" onClick={() => void verifyDns()} loading={busy === 'verify'} disabled={busy !== null || !status.connected}>Verify DNS</Button>
-              <Button variant="secondary" size="sm" onClick={() => void connectDomain()} loading={busy === 'connect'} disabled={busy !== null || !status.connected || !verifiedZone}>
+              <Button variant="secondary" size="sm" onClick={() => void connectDomain()} loading={busy === 'connect'} disabled={busy !== null || !status.connected || !verifiedZone || targetMissing}>
                 <Save className="size-3.5" aria-hidden="true" /> Update DNS records
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setConfirmAction('remove')} disabled={busy !== null}>

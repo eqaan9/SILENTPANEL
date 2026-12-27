@@ -55,7 +55,7 @@ export class ServerDomainsController {
   }
 
   @Post('connect')
-  connect(@Param('id') id: string, @Body() body: { hostname?: string; subdomain?: string; domain?: string; proxied?: boolean }, @Req() req: any) {
+  connect(@Param('id') id: string, @Body() body: { hostname?: string; subdomain?: string; domain?: string; proxied?: boolean; target?: string; port?: number | string }, @Req() req: any) {
     const c = this.ctx(req);
     return this.svc.connect(id, body ?? {}, c.userId, c.isAdmin);
   }
