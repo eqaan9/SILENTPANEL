@@ -253,6 +253,12 @@ func mkdirInVolume(serverID, logicalPath string) error {
 	return runVolumeHelper(serverID, []string{"mkdir", "-p", "/data/" + rel}, nil)
 }
 
+func appendToVolume(serverID, logicalPath string, content []byte) error {
+	rel := strings.TrimPrefix(logicalPath, "/")
+	cmd := "mkdir -p \"$(dirname \"$1\")\" && cat /payload >> \"$1\""
+	return runVolumeHelper(serverID, []string{"sh", "-c", cmd, "_", "/data/" + rel}, content)
+}
+
 func removeInVolume(serverID, logicalPath string) error {
 	rel := strings.TrimPrefix(logicalPath, "/")
 	return runVolumeHelper(serverID, []string{"rm", "-rf", "/data/" + rel}, nil)
@@ -293,31 +299,32 @@ func dockerFileWrite(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "content too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	cmd := "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\""
+	  cmd := "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\""
 	_, se, err := execInContainer(cid, []string{"sh", "-c", cmd, "_", containerPath(p)}, content)
 	if err != nil || strings.TrimSpace(se) != "" {
-		// Fall back to docker cp, which works even when the container is stopped.
-		tmp, terr := os.CreateTemp("", "silentpanel-write-*")
-		if terr != nil {
-			http.Error(w, terr.Error(), http.StatusInternalServerError)
-			return
-		}
-		if _, werr := tmp.WriteString(content); werr != nil {
+		// Stopped containers cannot run exec. Write through the persistent data
+		// volume first; this also creates missing parent folders such as /plugins.
+		verr := writeToVolume(id, p, []byte(content))
+		if verr != nil {
+			// Last fallback: docker cp into the stopped container.
+			tmp, terr := os.CreateTemp("", "silentpanel-write-*")
+			if terr != nil {
+				http.Error(w, terr.Error(), http.StatusInternalServerError)
+				return
+			}
+			if _, werr := tmp.WriteString(content); werr != nil {
+				tmp.Close()
+				os.Remove(tmp.Name())
+				http.Error(w, werr.Error(), http.StatusInternalServerError)
+				return
+			}
 			tmp.Close()
+			cpCmd := exec.Command("docker", "cp", tmp.Name(), cid+":"+containerPath(p))
+			out, cpErr := cpCmd.CombinedOutput()
 			os.Remove(tmp.Name())
-			http.Error(w, werr.Error(), http.StatusInternalServerError)
-			return
-		}
-		tmp.Close()
-		cpCmd := exec.Command("docker", "cp", tmp.Name(), cid+":"+containerPath(p))
-		out, cpErr := cpCmd.CombinedOutput()
-		os.Remove(tmp.Name())
-		if cpErr != nil {
-			// Stopped containers cannot run exec, and docker cp needs the parent
-			// directory to exist. Write through the data volume instead.
-			if verr := writeToVolume(id, p, []byte(content)); verr != nil {
+			if cpErr != nil {
 				msg := string(out)
-				if msg == "" { msg = err.Error() }
+				if msg == "" && err != nil { msg = err.Error() }
 				if strings.TrimSpace(se) != "" { msg = se }
 				msg = strings.TrimSpace(msg + "; volume write: " + verr.Error())
 				http.Error(w, "write failed: "+msg, http.StatusInternalServerError)
@@ -472,15 +479,16 @@ func dockerFileAppend(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	cmd := "mkdir -p \"$(dirname \"$1\")\" && cat >> \"$1\""
+	  cmd := "mkdir -p \"$(dirname \"$1\")\" && cat >> \"$1\""
 	_, se, err := execInContainer(cid, []string{"sh", "-c", cmd, "_", containerPath(p)}, string(data))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if strings.TrimSpace(se) != "" {
-		http.Error(w, se, http.StatusInternalServerError)
-		return
+	if err != nil || strings.TrimSpace(se) != "" {
+		// Stopped container: append through the data volume helper.
+		if verr := appendToVolume(id, p, data); verr != nil {
+			msg := se
+			if msg == "" && err != nil { msg = err.Error() }
+			http.Error(w, "append failed: "+strings.TrimSpace(msg+" "+verr.Error()), http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprintf(w, `{"ok":true,"bytes":%d}`, len(data))
@@ -519,11 +527,17 @@ func dockerFileMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	partsDir := containerPath("/.silentpanel-uploads/" + uid)
 	final := containerPath(fp)
-	cmd := fmt.Sprintf("mkdir -p \"$(dirname \"%s\")\" && (ls %s/*.part >/dev/null 2>&1 || exit 1) && cat $(ls -v %s/*.part) > %s && rm -rf %s", final, shellQuote(partsDir), shellQuote(partsDir), shellQuote(final), shellQuote(partsDir))
+	  cmd := fmt.Sprintf("mkdir -p \"$(dirname \"%s\")\" && (ls %s/*.part >/dev/null 2>&1 || exit 1) && cat $(ls -v %s/*.part) > %s && rm -rf %s", final, shellQuote(partsDir), shellQuote(partsDir), shellQuote(final), shellQuote(partsDir))
 	_, se, err := execInContainer(cid, []string{"sh", "-c", cmd}, "")
 	if err != nil || strings.TrimSpace(se) != "" {
-		http.Error(w, "merge failed: "+se, http.StatusInternalServerError)
-		return
+		// Merge through the data volume when the game container is stopped.
+		volParts := "/data/.silentpanel-uploads/" + uid
+		volFinal := "/data/" + strings.TrimPrefix(fp, "/")
+		vcmd := fmt.Sprintf("set -e; mkdir -p \"$(dirname \"%s\")\" && (ls %s/*.part >/dev/null 2>&1 || exit 1) && cat $(ls -v %s/*.part) > \"%s\" && rm -rf \"%s\"", volFinal, shellQuote(volParts), shellQuote(volParts), volFinal, volParts)
+		if verr := runVolumeHelper(id, []string{"sh", "-c", vcmd}, nil); verr != nil {
+			http.Error(w, "merge failed: "+strings.TrimSpace(se+" "+verr.Error()), http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)
@@ -542,10 +556,12 @@ func dockerUploadCleanup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid upload id", http.StatusBadRequest)
 		return
 	}
-	_, se, err := execInContainer(cid, []string{"rm", "-rf", containerPath("/.silentpanel-uploads/" + uid)}, "")
+	  _, se, err := execInContainer(cid, []string{"rm", "-rf", containerPath("/.silentpanel-uploads/" + uid)}, "")
 	if err != nil || strings.TrimSpace(se) != "" {
-		http.Error(w, "cleanup failed: "+se, http.StatusInternalServerError)
-		return
+		if verr := removeInVolume(id, "/.silentpanel-uploads/"+uid); verr != nil {
+			http.Error(w, "cleanup failed: "+strings.TrimSpace(se+" "+verr.Error()), http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"ok":true}`)

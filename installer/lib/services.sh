@@ -57,10 +57,49 @@ write_panel_env_files() {
   chmod 640 "$APP_DIR/apps/web/.env.production"
 }
 
+panel_service_start_api() {
+  local node_bin
+  node_bin="$(command -v node)" || die "node is not installed"
+  export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  if systemd_running; then
+    timeout 60 systemctl restart silentpanel-api
+    return $?
+  fi
+  sp_stop silentpanel-api
+  sp_start silentpanel-api "$APP_DIR/apps/api" /etc/silentpanel/api.env "$SERVICE_USER" "$(sp_log_file silentpanel-api)" "$node_bin dist/main.js"
+}
+
+panel_service_start_web() {
+  local npm_bin
+  npm_bin="$(command -v npm)" || die "npm is not installed"
+  export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  if systemd_running; then
+    timeout 60 systemctl restart silentpanel-web
+    return $?
+  fi
+  sp_stop silentpanel-web
+  sp_start silentpanel-web "$APP_DIR/apps/web" /etc/silentpanel/web.env "$SERVICE_USER" "$(sp_log_file silentpanel-web)" "$npm_bin run preview"
+}
+
+restart_panel_services() {
+  if systemd_running; then
+    systemctl restart silentpanel-api silentpanel-web 2>/dev/null || true
+  else
+    panel_service_start_api >/dev/null 2>&1 || true
+    panel_service_start_web >/dev/null 2>&1 || true
+  fi
+}
+
 install_panel_services() {
   local node_bin npm_bin
   node_bin="$(command -v node)" || die "node is not installed"
   npm_bin="$(command -v npm)" || die "npm is not installed"
+
+  if ! systemd_running; then
+    mkdir -p "$SP_SUPERVISOR_DIR" "$SP_LOG_DIR"
+    ok "systemd is not running; panel services will use the built-in background supervisor"
+    return 0
+  fi
 
   cat >/etc/systemd/system/silentpanel-api.service <<EOF
 [Unit]
@@ -118,14 +157,14 @@ EOF
 }
 
 start_panel_services() {
-  timeout 60 systemctl restart silentpanel-api || die "Failed to start silentpanel-api"
+  panel_service_start_api || die "Failed to start silentpanel-api"
   if ! health_check "http://127.0.0.1:$(env_get PORT "$APP_DIR/.env" 2>/dev/null || echo 3001)/api/v1/health" 40; then
     err "API health check failed"
-    journalctl -u silentpanel-api -n 40 --no-pager >&2 || true
+    if systemd_running; then journalctl -u silentpanel-api -n 40 --no-pager >&2 || true; else tail -n 40 "$(sp_log_file silentpanel-api)" >&2 2>/dev/null || true; fi
     return 1
   fi
   ok "API is healthy"
-  timeout 60 systemctl restart silentpanel-web || die "Failed to start silentpanel-web"
+  panel_service_start_web || die "Failed to start silentpanel-web"
   local i
   for i in $(seq 1 30); do
     if curl -fsS --max-time 5 http://127.0.0.1:3000/ >/dev/null 2>&1; then
@@ -135,7 +174,7 @@ start_panel_services() {
     sleep 1
   done
   err "Web frontend did not respond on port 3000"
-  journalctl -u silentpanel-web -n 40 --no-pager >&2 || true
+  if systemd_running; then journalctl -u silentpanel-web -n 40 --no-pager >&2 || true; else tail -n 40 "$(sp_log_file silentpanel-web)" >&2 2>/dev/null || true; fi
   return 1
 }
 

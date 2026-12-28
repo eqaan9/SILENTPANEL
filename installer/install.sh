@@ -5,6 +5,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=lib/common.sh
 source "$DIR/lib/common.sh"
+# shellcheck source=lib/supervisor.sh
+source "$DIR/lib/supervisor.sh"
 # shellcheck source=lib/detect-os.sh
 source "$DIR/lib/detect-os.sh"
 # shellcheck source=lib/detect-dependencies.sh

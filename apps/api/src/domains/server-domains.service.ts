@@ -76,8 +76,19 @@ export class ServerDomainsService {
     return Boolean(rec?.encryptedData);
   }
 
+  private domainPort(domain: any): number | null {
+    const join = String(domain?.joinAddress ?? '');
+    const match = join.match(/:(\d{1,5})$/);
+    if (match) {
+      const p = Number(match[1]);
+      if (Number.isInteger(p) && p >= 1 && p <= 65535) return p;
+    }
+    return null;
+  }
+
   async resolveDestination(server: any): Promise<DomainDestination> {
     const settings: any = server.settings ?? {};
+    const savedPort = this.domainPort(server.customDomain);
     const method: 'direct' | 'playit' = settings?.network?.connectionMethod === 'playit' ? 'playit' : 'direct';
     const nodeOnline = effectiveNodeStatus(server.node) === 'online';
     const serverRunning = server.state === 'running';
@@ -101,20 +112,21 @@ export class ServerDomainsService {
       return {
         method, configured: true, ready: Boolean(tunnel.verified && tunnel.tunnelOnline),
         recordType: 'CNAME', content: String(tunnel.hostname).toLowerCase(), targetHost: String(tunnel.hostname).toLowerCase(),
-        port: Number(tunnel.port) || 25565, localAddress, warnings,
+        port: savedPort ?? (Number(tunnel.port) || 25565), localAddress, warnings,
         reason: tunnel.verified && tunnel.tunnelOnline
           ? (serverRunning ? null : `The server is ${server.state}. Start the server before players join.`)
           : `The Playit tunnel is not verified yet (${tunnel.statusLabel ?? tunnel.status}). ${tunnel.lastError ?? 'Check the tunnel in Connectivity & Playit.'}`,
       };
     }
 
-    // Prefer a real IP address (node public address or allocation IP) over a
-    // hostname, and never use a short VPS name as a CNAME target.
-    const candidates = [server.node?.publicAddress, primary?.ip, server.node?.hostname];
+    // Auto target must be a real public IP address (node public address or
+    // allocation IP). Never use the VPS hostname or a short VPS name as the
+    // automatic target; a hostname target can still be entered manually.
+    const candidates = [server.node?.publicAddress, primary?.ip];
     let chosen: ReturnType<typeof parseTarget> = null;
     for (const value of candidates) {
       const parsed = parseTarget(value);
-      if (parsed) { chosen = parsed; break; }
+      if (parsed && parsed.recordType !== 'CNAME') { chosen = parsed; break; }
     }
     const hasDirectAddress = Boolean(chosen) && server.node?.connectionMode === 'direct';
     if (!hasDirectAddress || !chosen) {
@@ -127,7 +139,7 @@ export class ServerDomainsService {
     const recordType = chosen.recordType;
     const candidateRaw = chosen.content;
     const targetHost = chosen.targetHost;
-    const port = Number(primary?.port ?? 25565);
+    const port = savedPort ?? Number(primary?.port ?? 25565);
     if (!nodeOnline) warnings.push(`Node "${server.node.name}" is offline. Players cannot join until the node is online.`);
     if (!serverRunning) warnings.push(`The Minecraft server is ${server.state}. Players cannot join until it is running.`);
     if (recordType === 'CNAME') warnings.push('The node address is a hostname, so the record is a CNAME. Confirm that the hostname resolves to the node public IP.');
@@ -187,9 +199,9 @@ export class ServerDomainsService {
       if (targets.some((item) => item.value === parsed.content && item.port === port)) return;
       targets.push({ value: parsed.content, type: parsed.recordType, port, label, source });
     };
-    addTarget(server.node?.publicAddress, primaryPort, 'Node public address', 'node');
-    addTarget(primaryAlloc?.ip, primaryPort, 'Server allocation IP', 'allocation');
-    addTarget(server.node?.hostname, primaryPort, 'Node hostname', 'node');
+    const savedPort = this.domainPort(domain) ?? primaryPort;
+    addTarget(server.node?.publicAddress, savedPort, 'Node public IP', 'node');
+    addTarget(primaryAlloc?.ip, savedPort, 'Server allocation IP', 'allocation');
     for (const tunnel of server.tunnels ?? []) {
       if (tunnel.hostname) addTarget(tunnel.hostname, Number(tunnel.port) || 25565, `Playit tunnel${tunnel.verified ? '' : ' (not verified)'}`, 'playit');
     }
@@ -206,6 +218,10 @@ export class ServerDomainsService {
       domain: this.shapeDomain(domain),
       connection: destination,
       targets,
+      savedPort,
+      // An old record may contain a short VPS name such as "papaya", which is
+      // not a valid DNS target. The UI shows a one-click repair for it.
+      needsRepair: Boolean(domain && !parseTarget(domain.recordContent)),
       joinable,
       joinAddress: domain?.joinAddress ?? null,
       srvRequired: Boolean(destination.port && destination.port !== 25565),
@@ -279,7 +295,10 @@ export class ServerDomainsService {
     const content = customTarget?.content ?? destination.content!;
     const targetHost = customTarget ? customTarget.targetHost : destination.targetHost;
 
-    let port = destination.port;
+    // Priority: the port sent by the user, then the previously chosen port on
+    // this domain, then the automatic connection port.
+    const savedPort = this.domainPort(server.customDomain);
+    let port = savedPort ?? destination.port;
     if (body?.port !== undefined && body?.port !== null && String(body.port).trim() !== '') {
       const parsedPort = Number(body.port);
       if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {

@@ -18,14 +18,25 @@ install_docker() {
       >/etc/apt/sources.list.d/docker.list
     apt_install docker-ce docker-ce-cli containerd.io docker-compose-plugin
   fi
-  systemctl enable docker >/dev/null 2>&1 || true
-  timeout 30 systemctl start --no-block docker >/dev/null 2>&1 || true
+  if systemd_running; then
+    systemctl enable docker >/dev/null 2>&1 || true
+    timeout 30 systemctl start --no-block docker >/dev/null 2>&1 || true
+  else
+    if ! docker info >/dev/null 2>&1; then
+      if command_exists dockerd; then
+        sp_stop dockerd
+        sp_start dockerd "/" "" "root" "$(sp_log_file dockerd)" "dockerd" || true
+      else
+        service docker start >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
   local i
   for i in $(seq 1 40); do
     if docker info >/dev/null 2>&1; then break; fi
     sleep 1
   done
-  docker info >/dev/null 2>&1 || die "Docker daemon is not responding. Check: systemctl status docker"
+  docker info >/dev/null 2>&1 || die "Docker daemon is not responding. Start dockerd and retry."
   ok "Docker is running"
 }
 
@@ -432,12 +443,14 @@ PY
     printf 'PUBLIC_ADDRESS=%s\n' "$public_address"
     printf 'NODE_LOCATION=%s\n' "$node_location"
     printf 'CONNECTION_MODE=%s\n' "$connection_mode"
+    printf 'SILENTPANEL_CREDS=%s\n' "/var/lib/silentpanel-agent/agent.json"
   } >/etc/silentpanel/agent.env
   chown root:"$SERVICE_USER" /etc/silentpanel/agent.env
   chmod 640 /etc/silentpanel/agent.env
   umask 022
 
-  cat >/etc/systemd/system/silentagent.service <<EOF
+  if systemd_running; then
+    cat >/etc/systemd/system/silentagent.service <<EOF
 [Unit]
 Description=SILENTPANEL Node Agent
 After=network.target docker.service
@@ -460,9 +473,14 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload
-  systemctl enable silentagent >/dev/null 2>&1 || true
-  systemctl restart silentagent || die "Could not start silentagent"
+    systemctl daemon-reload
+    systemctl enable silentagent >/dev/null 2>&1 || true
+    systemctl restart silentagent || die "Could not start silentagent"
+  else
+    sp_stop silentagent
+    sp_start silentagent "$APP_DIR/agent" /etc/silentpanel/agent.env "$SERVICE_USER" "$(sp_log_file silentagent)" /usr/local/bin/silentagent || die "Could not start silentagent"
+    ok "systemd is not running; silentagent is running under the built-in background supervisor"
+  fi
 
   log "Verifying agent enrollment and local health"
   local i creds_ok=0
@@ -475,12 +493,12 @@ EOF
   done
   if [ "$creds_ok" -ne 1 ]; then
     err "Agent did not finish enrollment. Check the enrollment token and panel URL."
-    journalctl -u silentagent -n 40 --no-pager >&2 || true
+    if systemd_running; then journalctl -u silentagent -n 40 --no-pager >&2 || true; else tail -n 40 "$(sp_log_file silentagent)" >&2 2>/dev/null || true; fi
     return 1
   fi
   if ! health_check "http://127.0.0.1:8443/health" 15; then
     err "Agent is enrolled but its local health endpoint is not responding."
-    journalctl -u silentagent -n 40 --no-pager >&2 || true
+    if systemd_running; then journalctl -u silentagent -n 40 --no-pager >&2 || true; else tail -n 40 "$(sp_log_file silentagent)" >&2 2>/dev/null || true; fi
     return 1
   fi
 
@@ -510,7 +528,7 @@ EOF
         warn "Node is not confirmed online yet (status: ${_st})."
         warn "Panel answer: $(cat /tmp/sp_status.out 2>/dev/null || true)"
         warn "Agent log (last 20 lines):"
-        journalctl -u silentagent -n 20 --no-pager 2>/dev/null | sed 's/^/    /' || true
+        if systemd_running; then journalctl -u silentagent -n 20 --no-pager 2>/dev/null | sed 's/^/    /' || true; else tail -n 20 "$(sp_log_file silentagent)" 2>/dev/null | sed 's/^/    /' || true; fi
         warn "Check: curl -sk ${panel_url}/enrollment/nodes/${_node_id}/status"
       fi
     else
@@ -528,12 +546,17 @@ EOF
 
   section "Node installation complete"
   ok "silentagent is running and enrolled"
-  if ! systemctl is-active --quiet silentagent; then
+  if ! service_active silentagent; then
     err "silentagent service is not active"
     return 1
   fi
-  echo "  Service        : systemctl status silentagent"
-  echo "  Logs           : journalctl -u silentagent -n 100 --no-pager"
+  if systemd_running; then
+    echo "  Service        : systemctl status silentagent"
+    echo "  Logs           : journalctl -u silentagent -n 100 --no-pager"
+  else
+    echo "  Service        : background supervisor (pid $(cat "$(sp_pid_file silentagent)" 2>/dev/null || echo unknown))"
+    echo "  Logs           : tail -n 100 /var/log/silentpanel/silentagent.log"
+  fi
   if [ "$connection_mode" = "direct" ]; then
     echo "  Public address : ${public_address:-not set}"
   echo "  Agent endpoint : http://${public_address}:8443 (authenticated by HMAC signature)"

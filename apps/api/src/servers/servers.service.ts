@@ -29,6 +29,7 @@ const DEFAULT_PROPERTIES = {
   // Lower view and simulation distance keeps the server at 20 TPS on small plans.
   viewDistance: 6,
   simulationDistance: 5,
+  spawnProtection: 0,
   syncChunkWrites: false,
   onlineMode: true,
   pvp: true,
@@ -95,7 +96,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     this.timer = setInterval(() => {
       this.syncRunning().catch(() => {});
-    }, 30000);
+    }, 5000);
     if (this.timer.unref) this.timer.unref();
   }
 
@@ -246,7 +247,9 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       // Caller loads allocations separately when restarting an existing container.
     }
     for (const a of allocs) ports['25565/tcp'] = String(a.port);
-    const initialMemory = Math.min(512, Math.max(128, Math.floor(server.memoryMb / 4)));
+    // Pre-allocate the full heap: faster startup and steadier TPS because the
+    // JVM does not grow the heap while the world loads.
+    const initialMemory = Math.max(256, Math.floor(server.memoryMb));
     const env = [
       'EULA=TRUE',
       'OVERRIDE_SERVER_PROPERTIES=FALSE',
@@ -315,7 +318,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
         server.containerId = res.containerId;
       }
       const props = this.performanceProps(server);
-      await this.writeServerProperties(server, props).catch(() => {});
+      await this.ensureServerProperties(server, props).catch(() => {});
       await this.agent.startServer(server.nodeId, id);
       const st = await this.agent.stateServer(server.nodeId, id);
       const state = st?.state === 'running' ? 'running' : 'starting';
@@ -345,7 +348,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     await this.updateState(id, 'starting');
     try {
       const props = this.performanceProps(server);
-      await this.writeServerProperties(server, props).catch(() => {});
+      await this.ensureServerProperties(server, props).catch(() => {});
       await this.agent.restartServer(server.nodeId, id);
       const st = await this.agent.stateServer(server.nodeId, id);
       return this.updateState(id, st?.state === 'running' ? 'running' : 'starting');
@@ -542,7 +545,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     const saved = await prisma.server.update({ where: { id }, data: update });
     // Best effort: write server.properties so changes apply on next server restart.
     if (s.containerId && Object.keys(incomingProps).length) {
-      await this.writeServerProperties(s, props).catch(() => {});
+      await this.ensureServerProperties(saved, props).catch(() => {});
     }
     return saved;
   }
@@ -556,6 +559,23 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       levelSeed: 'level-seed', allowNether: 'allow-nether', spawnProtection: 'spawn-protection',
     };
     return map[key] ?? null;
+  }
+
+  private propsHash(props: Record<string, any>) {
+    return crypto.createHash('sha256').update(JSON.stringify(props)).digest('hex');
+  }
+
+  // Skip the file read/write round trip when the stored properties already
+  // match the file, so start/restart does not wait on extra agent calls.
+  private async ensureServerProperties(s: any, props: Record<string, any>) {
+    const hash = this.propsHash(props);
+    const settings: any = s.settings ?? {};
+    if (s.containerId && settings.propsHash === hash) return;
+    await this.writeServerProperties(s, props);
+    await prisma.server.update({
+      where: { id: s.id },
+      data: { settings: { ...settings, propsHash: hash } },
+    }).catch(() => {});
   }
 
   private async writeServerProperties(s: any, props: Record<string, any>) {

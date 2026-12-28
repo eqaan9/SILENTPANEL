@@ -5,6 +5,7 @@
 CF_CONFIG_DIR="/etc/cloudflared"
 CF_ENV_FILE="/etc/silentpanel/cloudflared.env"
 CF_UNIT_FILE="/etc/systemd/system/cloudflared.service"
+CF_LOG_FILE="/var/log/silentpanel/cloudflared.log"
 CF_TUNNEL_SERVICE="http://localhost:80"
 CF_TUNNEL_TOKEN_VALUE=""
 CF_LAST_ERROR=""
@@ -17,10 +18,27 @@ CF_API_HTTP_CODE=""
 
 cf_journal() {
   local since="${1:-}"
+  if systemd_running; then
+    if [ -n "$since" ]; then
+      journalctl -u cloudflared --since "@${since}" --no-pager -n 200 2>/dev/null || true
+    else
+      journalctl -u cloudflared --no-pager -n 200 2>/dev/null || true
+    fi
+    return 0
+  fi
+  [ -f "$CF_LOG_FILE" ] || return 0
   if [ -n "$since" ]; then
-    journalctl -u cloudflared --since "@${since}" --no-pager -n 200 2>/dev/null || true
+    tail -n 400 "$CF_LOG_FILE" 2>/dev/null | awk -v t="$since" '
+      match($0, /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}/) {
+        cmd = "date -d \"" substr($0, 1, 19) "\" +%s 2>/dev/null"
+        cmd | getline ts; close(cmd)
+        if (ts + 0 >= t + 0) print
+        next
+      }
+      { print }
+    ' || true
   else
-    journalctl -u cloudflared --no-pager -n 200 2>/dev/null || true
+    tail -n 200 "$CF_LOG_FILE" 2>/dev/null || true
   fi
 }
 
@@ -40,34 +58,35 @@ cloudflared_token_configured() {
   [ -s "$CF_ENV_FILE" ] && grep -qE '^TUNNEL_TOKEN=.+' "$CF_ENV_FILE"
 }
 
-# True only when systemd is running, the service is active, and the journal
-# shows that the tunnel registered a connection.
+# True when the service is active and the logs show a tunnel registration.
+# Works with systemd (journald) and with the built-in background supervisor.
 cloudflared_connected() {
-  systemd_running || return 1
   service_active cloudflared || return 1
   cf_journal_has_registration
 }
 
 cloudflared_service_state() {
-  if ! systemd_running; then
-    printf 'not checked (systemd not running)'
-  elif service_active cloudflared; then
+  if service_active cloudflared; then
     if cloudflared_connected; then
       printf 'active (connected)'
     else
       printf 'active (connection not confirmed)'
     fi
-  elif [ -f "$CF_UNIT_FILE" ] || systemctl cat cloudflared.service >/dev/null 2>&1; then
-    printf 'inactive'
+  elif systemd_running; then
+    if [ -f "$CF_UNIT_FILE" ] || systemctl cat cloudflared.service >/dev/null 2>&1; then
+      printf 'inactive'
+    else
+      printf 'not installed'
+    fi
+  elif declare -F sp_status_label >/dev/null 2>&1; then
+    sp_status_label cloudflared
   else
     printf 'not installed'
   fi
 }
 
 cloudflared_connection_state() {
-  if ! systemd_running; then
-    printf 'not checked (systemd not running)'
-  elif cloudflared_connected; then
+  if cloudflared_connected; then
     printf 'connected'
   else
     printf 'not connected'
@@ -79,10 +98,10 @@ cf_detect() {
   if cloudflared_installed; then CF_INSTALLED=1; fi
   if systemd_running; then CF_SYSTEMD=1; fi
   if cloudflared_token_configured; then CF_TOKEN=1; fi
-  if [ "$CF_SYSTEMD" -eq 1 ] && service_active cloudflared; then CF_SERVICE=1; fi
-  if [ "$CF_SYSTEMD" -eq 1 ] && cloudflared_connected; then CF_CONNECTED=1; fi
+  if service_active cloudflared; then CF_SERVICE=1; fi
+  if cloudflared_connected; then CF_CONNECTED=1; fi
   printf "  %-24s %s\n" "cloudflared binary" "$([ "$CF_INSTALLED" -eq 1 ] && echo installed || echo missing)"
-  printf "  %-24s %s\n" "systemd" "$([ "$CF_SYSTEMD" -eq 1 ] && echo running || echo 'not running')"
+  printf "  %-24s %s\n" "process manager" "$([ "$CF_SYSTEMD" -eq 1 ] && echo systemd || echo 'built-in supervisor')"
   printf "  %-24s %s\n" "cloudflared service" "$(cloudflared_service_state)"
   printf "  %-24s %s\n" "tunnel token" "$([ "$CF_TOKEN" -eq 1 ] && echo stored || echo 'not stored')"
   printf "  %-24s %s\n" "tunnel connection" "$(cloudflared_connection_state)"
@@ -414,11 +433,6 @@ cf_save_token() {
 # cf_connect_tunnel <token> [timeout-seconds]
 cf_connect_tunnel() {
   local token="$1" wait_seconds="${2:-40}"
-  if ! systemd_running; then
-    err "systemd is not running on this system."
-    err "A Cloudflare Tunnel needs systemd to stay connected. No changes were made."
-    return 1
-  fi
   if ! cf_cloudflared_usable; then
     err "cloudflared is not installed. Install it before connecting the tunnel."
     return 1
@@ -441,17 +455,34 @@ cf_connect_tunnel() {
   fi
 
   cf_save_token "$token"
-  if ! cf_install_unit; then
-    err "Could not install the cloudflared systemd service."
-    [ "$had_env" -eq 1 ] && mv -f "$backup_env" "$CF_ENV_FILE" && chmod 600 "$CF_ENV_FILE"
-    return 1
+  local cf_bin start_ts i connected=0
+  cf_bin="$(command -v cloudflared)"
+  start_ts="$(date +%s)"
+  if systemd_running; then
+    if ! cf_install_unit; then
+      err "Could not install the cloudflared systemd service."
+      [ "$had_env" -eq 1 ] && mv -f "$backup_env" "$CF_ENV_FILE" && chmod 600 "$CF_ENV_FILE"
+      return 1
+    fi
+    timeout 30 systemctl restart cloudflared >/dev/null 2>&1 || true
+  else
+    mkdir -p /var/log/silentpanel
+    touch "$CF_LOG_FILE"
+    if declare -F sp_stop >/dev/null 2>&1; then
+      sp_stop cloudflared
+      start_ts="$(date +%s)"
+      sp_start cloudflared "/" "$CF_ENV_FILE" root "$CF_LOG_FILE" "$cf_bin tunnel --no-autoupdate run" || {
+        err "Could not start cloudflared under the built-in background supervisor."
+        return 1
+      }
+    else
+      nohup "$cf_bin" tunnel --no-autoupdate run >>"$CF_LOG_FILE" 2>&1 &
+      echo $! >/run/silentpanel-cloudflared.pid 2>/dev/null || true
+    fi
   fi
 
-  local start_ts i connected=0
-  start_ts="$(date +%s)"
-  timeout 30 systemctl restart cloudflared >/dev/null 2>&1 || true
   for i in $(seq 1 "$wait_seconds"); do
-    if systemctl is-active --quiet cloudflared 2>/dev/null; then
+    if service_active cloudflared 2>/dev/null || [ -n "${pid_alive:-}" ]; then
       if cf_journal_has_registration "$start_ts"; then
         connected=1
         break
@@ -469,7 +500,7 @@ cf_connect_tunnel() {
 
   err "Cloudflare Tunnel connection was not verified."
   local logs
-  logs="$(cf_journal "$start_ts" | tail -n 20 | sed "s|${token}|[redacted]|g")"
+  logs="$(cf_journal "$start${token}|[redacted]|g")"
   if [ -n "$logs" ]; then
     printf '%s\n' "$logs" >&2
   fi
@@ -480,13 +511,22 @@ cf_connect_tunnel() {
     if [ "$had_unit" -eq 1 ]; then
       mv -f "$backup_unit" "$CF_UNIT_FILE"
     fi
-    timeout 30 systemctl restart cloudflared >/dev/null 2>&1 || true
+    if systemd_running; then
+      timeout 30 systemctl restart cloudflared >/dev/null 2>&1 || true
+    elif declare -F sp_stop >/dev/null 2>&1; then
+      sp_stop cloudflared
+      sp_start cloudflared "/" "$CF_ENV_FILE" root "$CF_LOG_FILE" "$cf_bin tunnel --no-autoupdate run" >/dev/null 2>&1 || true
+    fi
     warn "Restored the previous tunnel configuration."
   else
     rm -f "$CF_ENV_FILE" "$CF_UNIT_FILE"
-    systemctl stop cloudflared >/dev/null 2>&1 || true
-    systemctl disable cloudflared >/dev/null 2>&1 || true
-    systemctl daemon-reload >/dev/null 2>&1 || true
+    if systemd_running; then
+      systemctl stop cloudflared >/dev/null 2>&1 || true
+      systemctl disable cloudflared >/dev/null 2>&1 || true
+      systemctl daemon-reload >/dev/null 2>&1 || true
+    elif declare -F sp_stop >/dev/null 2>&1; then
+      sp_stop cloudflared
+    fi
     [ -n "$backup_unit" ] && rm -f "$backup_unit"
     [ -n "$backup_env" ] && rm -f "$backup_env"
   fi
@@ -507,10 +547,7 @@ run_cloudflared_menu() {
   info "and checks the real connection status. It does not change DNS records."
   cf_detect
   if ! systemd_running; then
-    err "systemd is not running on this system (for example, a container without systemd)."
-    err "cloudflared cannot run as a persistent service here, so no tunnel was configured."
-    err "Use a normal VPS with systemd and run this option again."
-    return 1
+    info "systemd is not running; cloudflared will run under the built-in background supervisor."
   fi
 
   if [ "$CF_CONNECTED" -eq 1 ]; then

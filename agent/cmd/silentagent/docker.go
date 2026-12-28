@@ -305,7 +305,7 @@ func dockerStop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	timeout := 10
+	timeout := 5
 	if err := dockerClient.ContainerStop(context.Background(), cid, container.StopOptions{Timeout: &timeout}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -334,7 +334,7 @@ func dockerRestart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	timeout := 10
+	timeout := 5
 	if err := dockerClient.ContainerRestart(context.Background(), cid, container.StopOptions{Timeout: &timeout}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

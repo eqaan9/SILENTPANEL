@@ -75,8 +75,22 @@ configure_nginx() {
   install_nginx
   write_nginx_config "$domain"
   nginx -t >/dev/null 2>&1 || { nginx -t; die "Nginx configuration test failed"; }
-  timeout 30 systemctl reload nginx || timeout 30 systemctl restart nginx || die "Could not reload Nginx"
+  reload_nginx || die "Could not reload Nginx"
   ok "Nginx reverse proxy is configured"
+}
+
+reload_nginx() {
+  if systemd_running; then
+    timeout 30 systemctl reload nginx && return 0
+    timeout 30 systemctl restart nginx && return 0
+    return 1
+  fi
+  if pgrep -x nginx >/dev/null 2>&1; then
+    nginx -s reload >/dev/null 2>&1 || nginx >/dev/null 2>&1 || return 1
+  else
+    nginx >/dev/null 2>&1 || service nginx start >/dev/null 2>&1 || return 1
+  fi
+  return 0
 }
 
 configure_firewall() {
@@ -128,7 +142,7 @@ configure_domain_menu() {
   install_certbot
   write_nginx_config "$domain"
   nginx -t >/dev/null 2>&1 || { nginx -t; die "Nginx configuration test failed"; }
-  systemctl reload nginx
+  reload_nginx || die "Could not reload Nginx"
 
   log "Requesting TLS certificate"
   if ! certbot --nginx -d "$domain" --non-interactive --agree-tos -m "$email" --redirect; then
@@ -143,7 +157,7 @@ configure_domain_menu() {
   fi
   write_panel_env_files
 
-  systemctl restart silentpanel-api silentpanel-web || true
+  restart_panel_services || true
   local i
   for i in $(seq 1 20); do
     if curl -fsS --max-time 5 "https://${domain}/api/v1/health" >/dev/null 2>&1; then

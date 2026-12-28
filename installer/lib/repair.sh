@@ -204,17 +204,19 @@ run_repair() {
   fi
 
   write_panel_env_files
-  if [ "$REPAIR_SERVICES" -eq 1 ] || [ ! -f /etc/systemd/system/silentpanel-api.service ]; then
+  if systemd_running && { [ "$REPAIR_SERVICES" -eq 1 ] || [ ! -f /etc/systemd/system/silentpanel-api.service ]; }; then
     install_panel_services
-  else
+  elif systemd_running; then
     systemctl daemon-reload
+  else
+    install_panel_services
   fi
   configure_nginx "$(refresh_nginx_domain)"
   if start_panel_services; then
     ok "Repair complete. Services are healthy."
   else
     err "Repair finished but services are not healthy."
-    err "Check logs: journalctl -u silentpanel-api -u silentpanel-web -n 80 --no-pager"
+    if systemd_running; then err "Check logs: journalctl -u silentpanel-api -u silentpanel-web -n 80 --no-pager"; else err "Check logs: tail -n 80 /var/log/silentpanel/silentpanel-api.log /var/log/silentpanel/silentpanel-web.log"; fi
     return 1
   fi
 }

@@ -6,12 +6,13 @@ import { prisma } from '../prisma';
 import { ServersService } from '../servers/servers.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { TunnelsService } from '../tunnels/tunnels.service';
+import { AgentClientService } from '../agent/agent-client.service';
 
 type AiConfig = { provider: string; model: string; baseUrl: string };
 
 @Injectable()
 export class AiService {
-  constructor(private readonly settings: SettingsService, private readonly integrations: IntegrationsService, private readonly servers: ServersService, private readonly marketplace: MarketplaceService, private readonly tunnels: TunnelsService) {}
+  constructor(private readonly settings: SettingsService, private readonly integrations: IntegrationsService, private readonly servers: ServersService, private readonly marketplace: MarketplaceService, private readonly tunnels: TunnelsService, private readonly agent: AgentClientService) {}
 
   private async config(): Promise<AiConfig> {
     const stored = await this.settings.get<any>('ai', {});
@@ -165,6 +166,14 @@ export class AiService {
       { type: 'function', function: { name: 'get_network_info', description: 'Get server network info: join address, connection method (direct/playit), tunnels, agent status', parameters: { type: 'object', properties: {}, required: [] } } },
       { type: 'function', function: { name: 'set_connection_method', description: 'Set server connection method to direct or playit', parameters: { type: 'object', properties: { method: { type: 'string', enum: ['direct', 'playit'] } }, required: ['method'] } } },
       { type: 'function', function: { name: 'associate_playit_tunnel', description: 'Associate a Playit.gg tunnel with the server using its public hostname and port', parameters: { type: 'object', properties: { hostname: { type: 'string' }, port: { type: 'number' }, localPort: { type: 'number' }, edition: { type: 'string' }, protocol: { type: 'string' }, name: { type: 'string' } }, required: ['hostname', 'port'] } } },
+      { type: 'function', function: { name: 'search_modrinth', description: 'Search Modrinth for plugins or mods compatible with this server', parameters: { type: 'object', properties: { query: { type: 'string' }, type: { type: 'string', enum: ['plugin', 'mod'] } }, required: ['query'] } } },
+      { type: 'function', function: { name: 'list_server_files', description: 'List files and folders inside the server data folder', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: [] } } },
+      { type: 'function', function: { name: 'read_server_file', description: 'Read any file inside the server data folder', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+      { type: 'function', function: { name: 'write_server_file', description: 'Write or create any file inside the server data folder', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } } },
+      { type: 'function', function: { name: 'delete_server_file', description: 'Delete a file or folder inside the server data folder', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+      { type: 'function', function: { name: 'start_server', description: 'Start the server', parameters: { type: 'object', properties: {}, required: [] } } },
+      { type: 'function', function: { name: 'stop_server', description: 'Stop the server', parameters: { type: 'object', properties: {}, required: [] } } },
+      { type: 'function', function: { name: 'restart_server', description: 'Restart the server', parameters: { type: 'object', properties: {}, required: [] } } },
     ];
   }
 
@@ -226,12 +235,75 @@ export class AiService {
           const res = await this.tunnels.associate(serverId, userId, isAdmin, dto);
           return JSON.stringify(res);
         }
+        case 'search_modrinth': {
+          const s = await this.servers.get(serverId, userId, isAdmin, role);
+          const software = String(s.software).toLowerCase();
+          const family = ['fabric', 'forge', 'neoforge'].includes(software) ? 'mod' : ['paper', 'purpur', 'spigot'].includes(software) ? 'plugin' : 'none';
+          const type = args.type === 'mod' ? 'mod' : args.type === 'plugin' ? 'plugin' : family;
+          if (type === 'none') return JSON.stringify({ error: `${software} does not support plugins or mods.` });
+          const results: any[] = await this.marketplace.search('modrinth', { query: String(args.query ?? ''), gameVersion: s.version, loader: software, type, limit: 10 });
+          return JSON.stringify({ type, results: results.map((p: any) => ({ projectId: p.id, slug: p.slug, title: p.title, description: String(p.description ?? '').slice(0, 180), downloads: p.downloads })) });
+        }
+        case 'list_server_files': {
+          const s = await this.servers.get(serverId, userId, isAdmin, role);
+          if (!s.containerId) return JSON.stringify({ error: 'Server container is not created yet.' });
+          const path = this.safeAiPath(args.path ?? '/' , false);
+          const entries = await this.agent.fileList(s.nodeId, serverId, path);
+          return JSON.stringify({ path, entries: Array.isArray(entries) ? entries.slice(0, 200) : [] });
+        }
+        case 'read_server_file': {
+          const s = await this.servers.get(serverId, userId, isAdmin, role);
+          if (!s.containerId) return JSON.stringify({ error: 'Server container is not created yet.' });
+          const path = this.safeAiPath(args.path, false);
+          const res: any = await this.agent.fileRead(s.nodeId, serverId, path);
+          return JSON.stringify({ path, content: String(res?.content ?? '').slice(0, 24000) });
+        }
+        case 'write_server_file': {
+          const s = await this.servers.get(serverId, userId, isAdmin, role);
+          if (!s.containerId) return JSON.stringify({ error: 'Server container is not created yet.' });
+          const path = this.safeAiPath(args.path, true);
+          const content = String(args.content ?? '');
+          if (content.length > 200000) return JSON.stringify({ error: 'Content is too large.' });
+          await this.agent.fileWrite(s.nodeId, serverId, path, content);
+          return JSON.stringify({ ok: true, path, bytes: content.length });
+        }
+        case 'delete_server_file': {
+          const s = await this.servers.get(serverId, userId, isAdmin, role);
+          if (!s.containerId) return JSON.stringify({ error: 'Server container is not created yet.' });
+          const path = this.safeAiPath(args.path, true);
+          await this.agent.fileDelete(s.nodeId, serverId, path);
+          return JSON.stringify({ ok: true, path });
+        }
+        case 'start_server': {
+          const res = await this.servers.start(serverId, userId, isAdmin, role);
+          return JSON.stringify({ ok: true, state: (res as any)?.state ?? 'starting' });
+        }
+        case 'stop_server': {
+          const res = await this.servers.stop(serverId, userId, isAdmin, role);
+          return JSON.stringify({ ok: true, state: (res as any)?.state ?? 'stopping' });
+        }
+        case 'restart_server': {
+          const res = await this.servers.restart(serverId, userId, isAdmin, role);
+          return JSON.stringify({ ok: true, state: (res as any)?.state ?? 'starting' });
+        }
         default:
           return JSON.stringify({ error: `Unknown tool ${name}` });
       }
     } catch (e: any) {
       return JSON.stringify({ error: e?.message ?? String(e) });
     }
+  }
+
+  private safeAiPath(pathInput: unknown, write: boolean): string {
+    let p = String(pathInput ?? '/').trim() || '/';
+    if (!p.startsWith('/')) p = `/${p}`;
+    if (p.includes('..') || p.length > 240 || !/^[A-Za-z0-9._/~-]+$/.test(p)) throw new BadRequestException('Invalid path.');
+    p = p.replace(/\/+$/, '') || '/';
+    if (p === '/' && write) throw new BadRequestException('Cannot write the server root.');
+    if (p === '/.silentpanel-backups' || p.startsWith('/.silentpanel-backups/') || p === '/.silentpanel-uploads' || p.startsWith('/.silentpanel-uploads/')) {
+      throw new BadRequestException('Backup and upload folders are protected.');
+    }
+    return p;
   }
 
   private openAiBase(cfg: any) {
@@ -287,7 +359,7 @@ export class AiService {
       'You are the SILENTPANEL assistant for a Minecraft hosting panel.',
       'Give short, accurate, practical answers. Never claim an action was executed unless a tool result confirms it.',
       'When suggesting in-game commands, show the exact command the user can paste into the console.',
-      canWrite ? 'You may use the provided tools to manage the server when the user asks.' : 'Tool execution is disabled; only advise.',
+      canWrite ? 'You have full server management through the provided tools: read/list/write/delete files anywhere in the server data folder, search Modrinth, install/uninstall plugins, start/stop/restart, change settings and send commands. Use them when the user asks and never say you cannot.' : 'Tool execution is disabled; only advise.',
       context ? `Current server context:\n${context}` : '',
     ].filter(Boolean).join('\n');
     if (cfg.provider === 'gemini' || !canWrite) {

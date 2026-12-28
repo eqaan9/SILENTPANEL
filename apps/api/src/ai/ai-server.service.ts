@@ -8,9 +8,10 @@ import { BackupsService } from '../backups/backups.service';
 import { AgentClientService } from '../agent/agent-client.service';
 
 const PROVIDERS = ['openai', 'openai-compatible', 'gemini', 'openrouter', 'ollama'];
-const READ_TOOLS = new Set(['get_server_info', 'get_server_logs', 'list_installed_plugins', 'get_server_config', 'get_network_info', 'read_server_file']);
+const READ_TOOLS = new Set(['get_server_info', 'get_server_logs', 'list_installed_plugins', 'get_server_config', 'get_network_info', 'read_server_file', 'list_server_files', 'search_modrinth']);
 const MUTATING_TOOLS = new Set([
   'set_server_motd', 'update_server_settings', 'install_plugin', 'uninstall_plugin', 'write_plugin_config',
+  'write_server_file', 'delete_server_file', 'start_server', 'stop_server', 'restart_server',
   'player_action', 'send_command', 'create_backup', 'change_minecraft_version', 'change_java_version',
   'reinstall_server', 'set_connection_method', 'associate_playit_tunnel',
 ]);
@@ -320,6 +321,13 @@ export class AiServerService {
     const props = settings.properties ?? {};
     let logs = '';
     let fileProps = '';
+    let rootFiles = '';
+    if (server.containerId) {
+      try {
+        const entries: any = await this.agent.fileList(server.nodeId, server.id, '/');
+        if (Array.isArray(entries)) rootFiles = entries.slice(0, 80).map((e: any) => `${e.isDir ? 'dir' : 'file'} ${e.name}`).join(', ');
+      } catch {}
+    }
     if (server.containerId && server.state === 'running') {
       try {
         const res: any = await this.servers.logs(server.id, server.ownerId, true, 'owner', 60);
@@ -345,6 +353,7 @@ export class AiServerService {
       `Backups: ${server._count?.backups ?? 0}`,
       `Tunnels: ${tunnels.join('; ') || 'none'}`,
       `Stored server.properties: ${JSON.stringify(props)}`,
+      rootFiles ? `Server root folder entries: ${rootFiles}` : '',
       fileProps ? `Live server.properties (first 3000 chars):\n${fileProps}` : '',
       logs ? `Recent console logs (last 60 lines):\n${logs}` : 'Console logs: not available because the server is not running.',
       'You only have access to this server through the panel tools. Never claim host shell access.',
@@ -362,13 +371,20 @@ export class AiServerService {
       fn('get_server_logs', 'Read recent console logs of the server.', { tail: { type: 'number', description: 'Number of lines (20-300)' } }),
       fn('list_installed_plugins', 'List installed plugins and mods.'),
       fn('get_server_config', 'Read stored server configuration (server.properties values).'),
-      fn('read_server_file', 'Read a config file inside the server data directory. Allowed paths: /server.properties, /plugins/..., /config/...', { path: { type: 'string' } }, ['path']),
+      fn('read_server_file', 'Read any file inside the server data directory (for example /server.properties, /plugins/Essentials/config.yml, /world/...). Works while the server is stopped too.', { path: { type: 'string' } }, ['path']),
+      fn('list_server_files', 'List files and folders in a directory inside the server data directory. Use / for the server root.', { path: { type: 'string', description: 'Folder path such as / or /plugins' } }),
+      fn('search_modrinth', 'Search Modrinth for plugins or mods compatible with this server. Returns project ids/slugs you can pass to install_plugin.', { query: { type: 'string' }, type: { type: 'string', enum: ['plugin', 'mod'] } }, ['query']),
       fn('get_network_info', 'Read connection method, Playit tunnel status and join address.'),
       fn('set_server_motd', 'Propose changing the server MOTD (message of the day).', { motd: { type: 'string' } }, ['motd']),
       fn('update_server_settings', 'Propose changing server settings such as name, description, java flags, auto restart or game properties (motd, maxPlayers, difficulty, gamemode, viewDistance, onlineMode, pvp, hardcore, whitelist, simulationDistance, levelName, levelSeed, allowNether, spawnProtection).', { name: { type: 'string' }, description: { type: 'string' }, javaFlags: { type: 'string' }, autoRestart: { type: 'boolean' }, properties: { type: 'object' } }),
       fn('install_plugin', 'Propose installing a plugin or mod from Modrinth. Compatibility with the current Minecraft version and loader is checked before the proposal.', { projectId: { type: 'string' }, slug: { type: 'string' }, versionId: { type: 'string' }, type: { type: 'string', enum: ['plugin', 'mod'] } }),
       fn('uninstall_plugin', 'Propose removing an installed plugin or mod by record id.', { recordId: { type: 'string' }, type: { type: 'string', enum: ['plugin', 'mod'] } }, ['recordId']),
       fn('write_plugin_config', 'Propose writing a plugin or server config file. Allowed paths: /plugins/... or /config/...', { path: { type: 'string' }, content: { type: 'string' } }, ['path', 'content']),
+      fn('write_server_file', 'Propose writing or creating any file inside the server data directory (creates parent folders automatically). Use for full server setup such as plugin configs, overrides and data folders. Protected folders (.silentpanel-backups, .silentpanel-uploads) cannot be changed.', { path: { type: 'string' }, content: { type: 'string' } }, ['path', 'content']),
+      fn('delete_server_file', 'Propose deleting a file or folder inside the server data directory. Backups and the server root cannot be deleted.', { path: { type: 'string' } }, ['path']),
+      fn('start_server', 'Propose starting the server.'),
+      fn('stop_server', 'Propose stopping the server.'),
+      fn('restart_server', 'Propose restarting the server.'),
       fn('player_action', 'Propose a player action: kick, ban, pardon, op, deop, whitelist_add, whitelist_remove.', { action: { type: 'string', enum: ['kick', 'ban', 'pardon', 'op', 'deop', 'whitelist_add', 'whitelist_remove'] }, player: { type: 'string' } }, ['action', 'player']),
       fn('send_command', 'Propose running a Minecraft console command.', { command: { type: 'string' } }, ['command']),
       fn('create_backup', 'Propose creating a server backup.', { name: { type: 'string' } }),
@@ -380,13 +396,26 @@ export class AiServerService {
     ];
   }
 
-  private safeConfigPath(pathInput: unknown, write = false) {
-    let p = String(pathInput ?? '').trim();
+  private safeServerPath(pathInput: unknown, write = false) {
+    let p = String(pathInput ?? '').trim() || '/';
     if (!p.startsWith('/')) p = `/${p}`;
-    if (p.includes('..') || p.length > 240 || !/^[A-Za-z0-9._/-]+$/.test(p)) throw new BadRequestException('Invalid config path. Use a path inside /plugins/ or /config/.');
-    if (write) {
-      if (!p.startsWith('/plugins/') && !p.startsWith('/config/')) throw new BadRequestException('Config writes are limited to /plugins/... and /config/... paths.');
-    } else if (!(p === '/server.properties' || p.startsWith('/plugins/') || p.startsWith('/config/'))) {
+    if (p.includes('..') || p.length > 240 || !/^[A-Za-z0-9._/~-]+$/.test(p)) {
+      throw new BadRequestException('Invalid path. Use a path inside the server data directory.');
+    }
+    p = p.replace(/\/+$/, '') || '/';
+    if (p === '/.silentpanel-backups' || p.startsWith('/.silentpanel-backups/') || p === '/.silentpanel-uploads' || p.startsWith('/.silentpanel-uploads/')) {
+      throw new BadRequestException('Backup and temporary upload folders are protected.');
+    }
+    if (write && p === '/') throw new BadRequestException('Cannot write the server root folder itself.');
+    return p;
+  }
+
+  private safeConfigPath(pathInput: unknown, write = false) {
+    const p = this.safeServerPath(pathInput, write);
+    if (write && !p.startsWith('/plugins/') && !p.startsWith('/config/')) {
+      throw new BadRequestException('Config writes are limited to /plugins/... and /config/... paths.');
+    }
+    if (!write && !(p === '/server.properties' || p.startsWith('/plugins/') || p.startsWith('/config/'))) {
       throw new BadRequestException('Reads are limited to /server.properties, /plugins/... and /config/... paths.');
     }
     return p;
@@ -420,10 +449,38 @@ export class AiServerService {
       case 'get_server_config':
         return { properties: (server.settings as any)?.properties ?? {}, note: 'These values are stored in the panel and written to server.properties when the server starts or settings are saved.' };
       case 'read_server_file': {
-        const path = this.safeConfigPath(args?.path, false);
+        const path = this.safeServerPath(args?.path, false);
         if (!server.containerId) return { error: 'Server container is not created yet.' };
+        if (path === '/') {
+          const entries: any = await this.agent.fileList(server.nodeId, server.id, '/');
+          return { path, entries: Array.isArray(entries) ? entries : [] };
+        }
         const res: any = await this.agent.fileRead(server.nodeId, server.id, path);
-        return { path, content: String(res?.content ?? '').slice(0, 12000) };
+        return { path, content: String(res?.content ?? '').slice(0, 24000) };
+      }
+      case 'list_server_files': {
+        if (!server.containerId) return { error: 'Server container is not created yet.' };
+        const path = this.safeServerPath(args?.path ?? '/', false);
+        const entries: any = await this.agent.fileList(server.nodeId, server.id, path);
+        return { path, entries: Array.isArray(entries) ? entries.slice(0, 300) : [] };
+      }
+      case 'search_modrinth': {
+        const software = String(server.software).toLowerCase();
+        const family = ['fabric', 'forge', 'neoforge'].includes(software) ? 'mod' : ['paper', 'purpur', 'spigot'].includes(software) ? 'plugin' : 'none';
+        const type = args?.type === 'mod' ? 'mod' : args?.type === 'plugin' ? 'plugin' : family;
+        if (type === 'none') return { error: `${server.software} ${server.version} does not support plugins or mods.` };
+        const query = String(args?.query ?? '').trim();
+        if (!query) return { error: 'Search query is required.' };
+        const results: any[] = await this.marketplace.search('modrinth', {
+          query, gameVersion: server.version, loader: software, type, limit: 10,
+        });
+        return {
+          type,
+          results: (results ?? []).slice(0, 10).map((p: any) => ({
+            projectId: p.id, slug: p.slug, title: p.title, description: String(p.description ?? '').slice(0, 180),
+            downloads: p.downloads, categories: (p.categories ?? []).slice(0, 8),
+          })),
+        };
       }
       case 'get_network_info': {
         const res: any = await this.tunnels.network(server.id, server.ownerId, true);
@@ -514,6 +571,24 @@ export class AiServerService {
         if (content.length > 50000) throw new BadRequestException('Config content is too large.');
         return { summary: `Write config file ${path} (${content.length} characters).`, args: { path, content } };
       }
+      case 'write_server_file': {
+        const path = this.safeServerPath(args?.path, true);
+        if (args?.content === undefined || args?.content === null) throw new BadRequestException('File content is required.');
+        const content = String(args.content);
+        if (content.length > 200000) throw new BadRequestException('File content is too large (limit 200000 characters).');
+        return { summary: `Write server file ${path} (${content.length} characters). Parent folders are created automatically.`, args: { path, content } };
+      }
+      case 'delete_server_file': {
+        const path = this.safeServerPath(args?.path, true);
+        if (path === '/') throw new BadRequestException('The server root cannot be deleted.');
+        return { summary: `Delete server file or folder ${path}.`, args: { path } };
+      }
+      case 'start_server':
+        return { summary: 'Start the server.', args: {} };
+      case 'stop_server':
+        return { summary: 'Stop the server.', args: {} };
+      case 'restart_server':
+        return { summary: 'Restart the server (writes pending settings first).', args: {} };
       case 'player_action': {
         const allowed = ['kick', 'ban', 'pardon', 'op', 'deop', 'whitelist_add', 'whitelist_remove'];
         const action = String(args?.action ?? '');
@@ -613,6 +688,22 @@ export class AiServerService {
         if (!server.containerId) throw new BadRequestException('Server container is not created yet.');
         return this.agent.fileWrite(server.nodeId, serverId, path, String(args.content ?? ''));
       }
+      case 'write_server_file': {
+        const path = this.safeServerPath(args.path, true);
+        if (!server.containerId) throw new BadRequestException('Server container is not created yet.');
+        return this.agent.fileWrite(server.nodeId, serverId, path, String(args.content ?? ''));
+      }
+      case 'delete_server_file': {
+        const path = this.safeServerPath(args.path, true);
+        if (!server.containerId) throw new BadRequestException('Server container is not created yet.');
+        return this.agent.fileDelete(server.nodeId, serverId, path);
+      }
+      case 'start_server':
+        return this.servers.start(serverId, userId, admin, role);
+      case 'stop_server':
+        return this.servers.stop(serverId, userId, admin, role);
+      case 'restart_server':
+        return this.servers.restart(serverId, userId, admin, role);
       case 'player_action':
         return this.servers.playerAction(serverId, args.action, args.player, userId, admin, role);
       case 'send_command':
@@ -871,7 +962,9 @@ export class AiServerService {
         'Answer briefly and practically. The current server context is below.',
         'Read-only tools run automatically. Any change tool creates a pending action that the server owner must approve in the panel. Never say an action happened unless a tool result confirms it or shows an operation id.',
         'Use the provided tools for management. Never ask for host shell access and never claim you changed files outside the panel tools.',
-        'For plugin installs, use Modrinth only and check compatibility before proposing. Show the proposed changes and warnings to the user.',
+        'You have full server management through the panel tools: read/list/write/delete files anywhere in the server data folder, search Modrinth, install and uninstall plugins/mods, change Minecraft version/software, change Java, reinstall or reset the server, start/stop/restart, edit settings and send console commands. Use them instead of saying you cannot.',
+        'For plugin installs, use Modrinth only and check compatibility before proposing. Use search_modrinth to find a plugin, then install_plugin, then read/write its config files.',
+        'For full setups such as an economy server: search and install the needed plugins (for example EssentialsX, Vault, LuckPerms, an economy plugin), write their configs with write_server_file, then restart the server. Work step by step and show the proposed changes and warnings to the user.',
         'If the user asks to configure a plugin, read its config file first when possible and propose a specific change.',
         context,
       ].join('\n');
@@ -889,7 +982,7 @@ export class AiServerService {
           const messages: any[] = [{ role: 'system', content: system }, ...history, { role: 'user', content: message }];
           const tools = this.toolDefs();
           const proposedByCall = new Map<string, string>();
-          for (let step = 0; step < 6; step += 1) {
+          for (let step = 0; step < 12; step += 1) {
             const planned = await this.planOpenAi(cfg, messages, tools, signal);
             if (Array.isArray(planned?.tool_calls) && planned.tool_calls.length) {
               messages.push({ role: 'assistant', content: planned.content ?? '', tool_calls: planned.tool_calls });

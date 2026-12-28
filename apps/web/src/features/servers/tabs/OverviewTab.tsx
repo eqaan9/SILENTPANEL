@@ -52,8 +52,8 @@ export function OverviewTab({ server }: { server: Server }) {
       try {
         const res = await api<any>(`/servers/${server.id}/tps`)
         if (!cancelled) setTps(res)
-      } catch {
-        if (!cancelled) setTps({ available: false, reason: 'Could not read TPS.' })
+      } catch (cause) {
+        if (!cancelled) setTps({ available: false, reason: cause instanceof Error && cause.message ? `TPS error: ${cause.message}` : 'Could not read TPS.' })
       }
     }
     void load()

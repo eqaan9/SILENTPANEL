@@ -36,6 +36,7 @@ func dockerTps(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(text) == "" {
 		text = se
 	}
+	text = stripMinecraftColors(text)
 	lower := strings.ToLower(text)
 	if strings.Contains(lower, "unknown command") || strings.Contains(lower, "command not found") ||
 		strings.Contains(lower, "connection refused") {
@@ -51,9 +52,9 @@ func dockerTps(w http.ResponseWriter, r *http.Request) {
 	if msptVals == nil {
 		out2, se2, err2 := execInContainer(cid, []string{"rcon-cli", "--", "mspt"}, "")
 		if err2 == nil {
-			text2 := out2
+			text2 := stripMinecraftColors(out2)
 			if strings.TrimSpace(text2) == "" {
-				text2 = se2
+				text2 = stripMinecraftColors(se2)
 			}
 			if v := parseMSPT(text2); v != nil {
 				msptVals = v
@@ -88,13 +89,28 @@ func dockerTps(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
+// stripMinecraftColors removes ANSI escape codes and Minecraft color codes so
+// parser regexes work on real console output such as "§a20.0, §a20.0, §a20.0".
+func stripMinecraftColors(s string) string {
+	reAnsi := regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	reCode := regexp.MustCompile(`(?i)(?:§|&)[0-9a-fk-or]`)
+	s = reAnsi.ReplaceAllString(s, "")
+	return reCode.ReplaceAllString(s, "")
+}
+
 // parseTPS extracts TPS values. Supports Paper output:
 // "TPS from last 1m, 5m, 15m: 20.0, 20.0, 20.0"
 func parseTPS(text string) map[string]float64 {
+	text = stripMinecraftColors(text)
 	re := regexp.MustCompile(`(?i)TPS from last[^:]*:\s*([0-9*.,\s]+)`)
 	m := re.FindStringSubmatch(text)
 	if len(m) < 2 {
-		return nil
+		// Some builds print only the values, for example "*20.0, *20.0, *20.0".
+		re2 := regexp.MustCompile(`(?i)TPS[^0-9*]{0,80}([0-9]+\.?[0-9]*\s*,\s*[0-9]+\.?[0-9]*)`)
+		m = re2.FindStringSubmatch(text)
+		if len(m) < 2 {
+			return nil
+		}
 	}
 	parts := strings.Split(m[1], ",")
 	vals := make([]float64, 0, len(parts))
@@ -125,7 +141,8 @@ func parseTPS(text string) map[string]float64 {
 // parseMSPT extracts MSPT values. Supports Paper output:
 // "MSPT from last 5s, 1m, 5m: 2.1, 2.0, 2.0"
 func parseMSPT(text string) map[string]float64 {
-	re := regexp.MustCompile(`(?i)MSPT from last[^:]*:\s*([0-9*.,\s]+)`)
+	text = stripMinecraftColors(text)
+	re := regexp.MustCompile(`(?i)MSPT from last[^:]*:\s*([0-9*.,\s]+)`) 
 	m := re.FindStringSubmatch(text)
 	if len(m) < 2 {
 		// Try generic "MSPT: x, y, z"

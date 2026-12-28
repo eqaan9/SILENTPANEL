@@ -6,7 +6,7 @@ import * as crypto from 'crypto';
 const DEFAULT_TIMEOUT_MS = 30000;
 // A direct call is only a fast path. If the node address does not answer in
 // this window, the panel falls back to the outbound command channel.
-const DIRECT_TIMEOUT_MS = 10000;
+const DIRECT_TIMEOUT_MS = 30000;
 // How long the panel waits for an outbound agent to pick up a queued command.
 // A live agent polls every few seconds, so a miss means the agent is not running.
 const PICKUP_TIMEOUT_MS = (() => {
@@ -271,22 +271,23 @@ export class AgentClientService {
   fileWrite(nodeId: string, serverId: string, path: string, content: string, base64?: string) {
     const body: any = {};
     if (base64) body.base64 = base64; else body.content = content;
-    return this.request(nodeId, 'PUT', `/servers/${serverId}/files/content?path=${encodeURIComponent(path)}`, body);
+    // Volume-helper writes pull a small helper image on first use, so allow more time.
+    return this.request(nodeId, 'PUT', `/servers/${serverId}/files/content?path=${encodeURIComponent(path)}`, body, { timeoutMs: 120000 });
   }
   fileAppend(nodeId: string, serverId: string, path: string, base64: string) {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/files/append?path=${encodeURIComponent(path)}`, { data: base64 });
+    return this.request(nodeId, 'POST', `/servers/${serverId}/files/append?path=${encodeURIComponent(path)}`, { data: base64 }, { timeoutMs: 120000 });
   }
   fileMerge(nodeId: string, serverId: string, uploadId: string, finalPath: string) {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/files/upload/merge`, { uploadId, finalPath });
+    return this.request(nodeId, 'POST', `/servers/${serverId}/files/upload/merge`, { uploadId, finalPath }, { timeoutMs: 120000 });
   }
   fileUploadCleanup(nodeId: string, serverId: string, uploadId: string) {
-    return this.request(nodeId, 'DELETE', `/servers/${serverId}/files/upload?uploadId=${encodeURIComponent(uploadId)}`);
+    return this.request(nodeId, 'DELETE', `/servers/${serverId}/files/upload?uploadId=${encodeURIComponent(uploadId)}`, undefined, { timeoutMs: 120000 });
   }
   fileDelete(nodeId: string, serverId: string, path: string) {
-    return this.request(nodeId, 'DELETE', `/servers/${serverId}/files?path=${encodeURIComponent(path)}`);
+    return this.request(nodeId, 'DELETE', `/servers/${serverId}/files?path=${encodeURIComponent(path)}`, undefined, { timeoutMs: 120000 });
   }
   fileMkdir(nodeId: string, serverId: string, path: string) {
-    return this.request(nodeId, 'POST', `/servers/${serverId}/files/mkdir?path=${encodeURIComponent(path)}`, {});
+    return this.request(nodeId, 'POST', `/servers/${serverId}/files/mkdir?path=${encodeURIComponent(path)}`, {}, { timeoutMs: 120000 });
   }
   fileRename(nodeId: string, serverId: string, from: string, to: string) {
     return this.request(nodeId, 'POST', `/servers/${serverId}/files/rename?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {});

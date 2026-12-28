@@ -255,32 +255,53 @@ systemd_running() {
 
 require_systemd() {
   if systemd_running; then return 0; fi
-  err "systemd is not running on this system."
-  err "SILENTPANEL needs systemd to start and keep its services running."
-  err "This is common in containers without systemd. Use a normal VPS with systemd,"
-  err "or start the container with systemd. No services were changed."
-  return 1
+  warn "systemd is not running on this system (for example a container)."
+  warn "SILENTPANEL will use its built-in background supervisor for its services."
+  return 0
 }
 
-# service_active never reports active when systemd is not running.
+# service_active checks systemd when available, otherwise the built-in
+# background supervisor PID files.
 service_active() {
-  systemd_running || return 1
-  systemctl is-active --quiet "$1" 2>/dev/null
+  local svc="$1"
+  if systemd_running; then
+    systemctl is-active --quiet "$svc" 2>/dev/null
+    return $?
+  fi
+  if declare -F sp_active >/dev/null 2>&1; then
+    sp_active "$svc"
+    return $?
+  fi
+  return 1
 }
 
 service_status_label() {
   local svc="$1"
-  if ! systemd_running; then
-    printf 'not checked (systemd not running)'
+  if systemd_running; then
+    if systemctl is-active --quiet "$svc" 2>/dev/null; then
+      printf 'active'
+    elif systemctl cat "${svc}.service" >/dev/null 2>&1; then
+      printf 'inactive'
+    else
+      printf 'not installed'
+    fi
     return 0
   fi
-  if systemctl is-active --quiet "$svc" 2>/dev/null; then
-    printf 'active'
-  elif systemctl cat "${svc}.service" >/dev/null 2>&1; then
-    printf 'inactive'
+  if declare -F sp_status_label >/dev/null 2>&1; then
+    sp_status_label "$svc"
   else
-    printf 'not installed'
+    printf 'not checked (systemd not running)'
   fi
+}
+
+# Start/stop/reload helpers that work with or without systemd.
+sp_service_restart() {
+  local svc="$1"
+  if systemd_running; then
+    timeout 60 systemctl restart "$svc" 2>/dev/null
+    return $?
+  fi
+  return 1
 }
 
 command_exists() { command -v "$1" >/dev/null 2>&1; }

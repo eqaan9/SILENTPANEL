@@ -35,10 +35,17 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
       if (initializedFor.current !== server.id) {
         initializedFor.current = server.id
         const savedTarget = res.domain?.recordContent ? String(res.domain.recordContent).toLowerCase() : ''
-        if (savedTarget) setTargetChoice(savedTarget)
+        // A short VPS name such as "papaya" is not a valid DNS target. Keep the
+        // form on Automatic so the old record can be repaired with one click.
+        const validTarget = /^(\d{1,3}(\.\d{1,3}){3})$/.test(savedTarget)
+          || (savedTarget.includes(':') && /^[0-9a-f:]+$/.test(savedTarget))
+          || (savedTarget.includes('.') && /^[a-z0-9.-]+$/.test(savedTarget))
+        if (savedTarget && validTarget) setTargetChoice(savedTarget)
+        else setTargetChoice('auto')
         const join = String(res.domain?.joinAddress ?? '')
         const portMatch = join.match(/:(\d{2,5})$/)
         if (portMatch) setTargetPort(portMatch[1])
+        else if (res.savedPort) setTargetPort(String(res.savedPort))
         else if (res.connection?.port) setTargetPort(String(res.connection.port))
       }
     } catch (cause) {
@@ -119,6 +126,39 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
       await onUpdated?.()
     } catch (cause) {
       toast.error('Could not create DNS records', cause instanceof Error ? cause.message : 'Please try again.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  // One-click repair for an old record (for example a record that points to
+  // the VPS name "papaya"). Uses the currently selected target and port.
+  const repairDomain = async () => {
+    const target = status?.domain?.hostname
+    if (!target) return
+    const body: any = { hostname: target, proxied: false }
+    if (targetChoice === '__custom') {
+      if (!customTarget.trim()) {
+        toast.error('Target required', 'Enter the IP address or hostname you want the DNS record to point to.')
+        return
+      }
+      body.target = customTarget.trim()
+    } else if (targetChoice !== 'auto') {
+      body.target = targetChoice
+    }
+    const portText = targetPort.trim() || (status?.savedPort ? String(status.savedPort) : '')
+    if (portText) {
+      const portNum = Number(portText)
+      if (Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535) body.port = portNum
+    }
+    setBusy('repair')
+    try {
+      const res: any = await api(`/servers/${server.id}/custom-domain/connect`, { method: 'POST', body })
+      toast.success('DNS record updated', res?.message ?? 'The old DNS record was replaced.')
+      await load()
+      await onUpdated?.()
+    } catch (cause) {
+      toast.error('Could not update DNS record', cause instanceof Error ? cause.message : 'Please try again.')
     } finally {
       setBusy(null)
     }
@@ -316,8 +356,20 @@ export function CloudflareDomainSection({ server, onUpdated }: { server: Server;
           </Button>
         </div>
 
+        {status.needsRepair && domain ? (
+          <div className="mt-4 rounded-[var(--radius-control)] border border-warning/30 bg-warning/10 p-3.5 text-xs text-warning">
+            <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4" aria-hidden="true" /> Old DNS record needs repair</p>
+            <p className="mt-1 leading-relaxed">
+              The saved record for <span className="font-mono">{domain.hostname}</span> points to <span className="font-mono">{domain.recordContent}</span>, which is not a valid DNS target. Replace it with the current target <span className="font-mono">{targetChoice === '__custom' ? (customTarget.trim() || 'not set') : targetChoice === 'auto' ? (connection.content ?? 'not set') : targetChoice}</span> and port <span className="font-mono">{targetPort.trim() || String(status.savedPort ?? connection.port ?? 25565)}</span>.
+            </p>
+            <Button className="mt-2" variant="primary" size="sm" onClick={() => void repairDomain()} loading={busy === 'repair'} disabled={busy !== null || !status.connected}>
+              <Save className="size-3.5" aria-hidden="true" /> Update old record
+            </Button>
+          </div>
+        ) : null}
+
         <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
-          <Field label="DNS target (IP or hostname)" hint="Pick the server IP, a Playit tunnel, or any other IP or hostname. The panel never uses a short VPS name as the target.">
+          <Field label="DNS target (IP or hostname)" hint="Pick the server IP, a Playit tunnel, or any other IP or hostname. The automatic target is always an IP; the VPS name is never used automatically.">
             <Select value={targetChoice} onChange={(event) => handleTargetChange(event.target.value)} disabled={busy !== null || !status.connected}>
               <option value="auto">Automatic (use the connection method)</option>
               {targets.map((item: any) => (

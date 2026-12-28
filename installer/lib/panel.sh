@@ -348,7 +348,7 @@ run_panel() {
   fi
   configure_nginx "$nginx_domain"
 
-  start_panel_services || die "Panel services failed to start. Check: journalctl -u silentpanel-api -u silentpanel-web -n 80"
+  start_panel_services || die "Panel services failed to start. Check the API/web logs."
   configure_firewall
   install_cli
 
@@ -387,6 +387,10 @@ run_panel() {
   esac
   [ -n "${ADMIN_USERNAME:-}" ] && [ "$skip_admin" -eq 0 ] && echo "  Admin user: ${ADMIN_USERNAME}"
   echo "  Manage    : sudo silentpanel"
-  echo "  Logs      : journalctl -u silentpanel-api -u silentpanel-web -n 100 --no-pager"
+  if systemd_running; then
+    echo "  Logs      : journalctl -u silentpanel-api -u silentpanel-web -n 100 --no-pager"
+  else
+    echo "  Logs      : tail -n 100 /var/log/silentpanel/silentpanel-api.log /var/log/silentpanel/silentpanel-web.log"
+  fi
   echo "  Log file  : ${LOG_FILE}"
 }

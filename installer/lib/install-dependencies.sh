@@ -26,14 +26,23 @@ install_postgres() {
     log "Installing PostgreSQL"
     apt_install postgresql postgresql-contrib
   fi
-  systemctl enable postgresql >/dev/null 2>&1 || true
-  timeout 30 systemctl start --no-block postgresql >/dev/null 2>&1 || true
+  if systemd_running; then
+    systemctl enable postgresql >/dev/null 2>&1 || true
+    timeout 30 systemctl start --no-block postgresql >/dev/null 2>&1 || true
+  else
+    local pg_ver
+    pg_ver="$(ls /etc/postgresql 2>/dev/null | sort -V | tail -1 || true)"
+    if [ -n "$pg_ver" ] && command_exists pg_ctlcluster; then
+      pg_ctlcluster "$pg_ver" main start >/dev/null 2>&1 || true
+    fi
+    service postgresql start >/dev/null 2>&1 || true
+  fi
   local i
   for i in $(seq 1 30); do
     if pg_isready -q 2>/dev/null; then break; fi
     sleep 1
   done
-  pg_isready -q || die "PostgreSQL did not become ready. Check: systemctl status postgresql"
+  pg_isready -q || die "PostgreSQL did not become ready. Start it with: pg_ctlcluster <version> main start"
   ok "PostgreSQL is running"
 }
 
@@ -44,14 +53,20 @@ install_redis() {
     log "Installing Redis"
     apt_install redis-server
   fi
-  systemctl enable redis-server >/dev/null 2>&1 || true
-  timeout 30 systemctl start --no-block redis-server >/dev/null 2>&1 || true
+  if systemd_running; then
+    systemctl enable redis-server >/dev/null 2>&1 || true
+    timeout 30 systemctl start --no-block redis-server >/dev/null 2>&1 || true
+  else
+    if ! redis-cli ping 2>/dev/null | grep -q PONG; then
+      redis-server /etc/redis/redis.conf --daemonize yes >/dev/null 2>&1 || service redis-server start >/dev/null 2>&1 || true
+    fi
+  fi
   local i
   for i in $(seq 1 30); do
     if redis-cli ping 2>/dev/null | grep -q PONG; then break; fi
     sleep 1
   done
-  redis-cli ping 2>/dev/null | grep -q PONG || die "Redis did not respond to ping. Check: systemctl status redis-server"
+  redis-cli ping 2>/dev/null | grep -q PONG || die "Redis did not respond to ping."
   ok "Redis is running"
 }
 
@@ -62,15 +77,21 @@ install_nginx() {
     log "Installing Nginx"
     apt_install nginx
   fi
-  systemctl enable nginx >/dev/null 2>&1 || true
-  timeout 30 systemctl start --no-block nginx >/dev/null 2>&1 || true
+  if systemd_running; then
+    systemctl enable nginx >/dev/null 2>&1 || true
+    timeout 30 systemctl start --no-block nginx >/dev/null 2>&1 || true
+  else
+    if ! port_listening 80 && ! pgrep -x nginx >/dev/null 2>&1; then
+      nginx >/dev/null 2>&1 || service nginx start >/dev/null 2>&1 || true
+    fi
+  fi
   local i
   for i in $(seq 1 20); do
     if service_active nginx || port_listening 80; then break; fi
     sleep 1
   done
   if ! service_active nginx && ! port_listening 80; then
-    die "Nginx did not start. Check: nginx -t && systemctl status nginx"
+    die "Nginx did not start. Check: nginx -t"
   fi
   ok "Nginx is running"
 }
