@@ -247,9 +247,10 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       // Caller loads allocations separately when restarting an existing container.
     }
     for (const a of allocs) ports['25565/tcp'] = String(a.port);
-    // Pre-allocate the full heap: faster startup and steadier TPS because the
-    // JVM does not grow the heap while the world loads.
-    const initialMemory = Math.max(256, Math.floor(server.memoryMb));
+    // Give the JVM a moderate initial heap (half the limit, capped at 1024 MB).
+    // A full-size initial heap makes the JVM reserve and touch all memory at
+    // once, which can slow startup and cause OOM kills on small VPS plans.
+    const initialMemory = Math.min(1024, Math.max(256, Math.floor(server.memoryMb / 2)));
     const env = [
       'EULA=TRUE',
       'OVERRIDE_SERVER_PROPERTIES=FALSE',

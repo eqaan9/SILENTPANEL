@@ -103,7 +103,7 @@ run_update() {
   configure_nginx "$(refresh_nginx_domain)"
   if ! start_panel_services; then
     err "Services did not become healthy after update."
-    info "Recovery: cd ${app_dir} && git checkout ${prev_commit} && npm install && npm run build && systemctl restart silentpanel-api silentpanel-web"
+    info "Recovery: cd ${app_dir} && git checkout ${prev_commit} && npm install && npm run build && sudo silentpanel restart"
     die "Update failed health checks. Config backup: ${cfg_backup}"
   fi
   ok "Update complete (${prev_commit} -> $(git_repo "$app_dir" rev-parse --short HEAD))"

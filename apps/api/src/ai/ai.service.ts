@@ -347,6 +347,77 @@ export class AiService {
     return { reply: finalText, provider: cfg.provider, model: cfg.model };
   }
 
+  private geminiSchema(schema: any): any {
+    if (!schema || typeof schema !== 'object') return schema;
+    if (Array.isArray(schema)) return schema.map((s) => this.geminiSchema(s));
+    const out: any = {};
+    for (const [k, v] of Object.entries(schema)) {
+      if (k === 'additionalProperties' || k === '$schema' || k === 'default') continue;
+      if (k === 'type' && typeof v === 'string') out.type = v.toUpperCase();
+      else if (k === 'properties' && v && typeof v === 'object') {
+        out.properties = Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, this.geminiSchema(pv)]));
+      } else if (k === 'items') out.items = this.geminiSchema(v);
+      else if (k === 'anyOf' || k === 'oneOf') out[k] = this.geminiSchema(v);
+      else out[k] = v;
+    }
+    return out;
+  }
+
+  private geminiTools() {
+    return [{
+      functionDeclarations: this.tools().map((t: any) => ({
+        name: t.function.name,
+        description: t.function.description,
+        parameters: this.geminiSchema(t.function.parameters ?? { type: 'object', properties: {} }),
+      })),
+    }];
+  }
+
+  private async runToolLoopGemini(cfg: any, key: string, system: string, message: string, serverId: string | undefined, userId: string | undefined, canWrite: boolean): Promise<{ reply: string; provider: string; model: string }> {
+    const base = (cfg.baseUrl || this.defaultBaseUrl('gemini')).replace(/\/$/, '');
+    const contents: any[] = [{ role: 'user', parts: [{ text: message.trim() }] }];
+    let finalText = '';
+    const tools = this.geminiTools();
+    for (let i = 0; i < 12; i++) {
+      const res = await fetch(`${base}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: system }] },
+          contents,
+          tools,
+          toolConfig: { functionCallingConfig: { mode: 'AUTO' } },
+        }),
+      });
+      if (!res.ok) throw new BadRequestException(`AI request failed (${res.status})`);
+      const data: any = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts;
+      const list: any[] = Array.isArray(parts) ? parts : [];
+      const calls = list.filter((p: any) => p?.functionCall);
+      if (!calls.length) {
+        finalText = list.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
+        break;
+      }
+      const modelParts = list.filter((p: any) => p?.functionCall || (typeof p?.text === 'string' && p.text));
+      contents.push({ role: 'model', parts: modelParts });
+      const responses: any[] = [];
+      for (const part of calls) {
+        const name = String(part.functionCall?.name ?? '');
+        let args: any = part.functionCall?.args ?? {};
+        if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+        const result = (canWrite && serverId && userId)
+          ? await this.executeTool(name, args, serverId, userId)
+          : JSON.stringify({ error: 'Tool execution disabled (safety mode read-only or no server).' });
+        let obj: any;
+        try { obj = JSON.parse(result); } catch { obj = { result }; }
+        responses.push({ functionResponse: { name, response: obj && typeof obj === 'object' ? obj : { result: obj } } });
+      }
+      contents.push({ role: 'user', parts: responses });
+    }
+    if (!finalText) finalText = 'Done.';
+    return { reply: finalText, provider: cfg.provider, model: cfg.model };
+  }
+
   async chat(message: string, serverId?: string, userId?: string, override?: { provider?: string; model?: string; baseUrl?: string; apiKey?: string }, elevated: boolean = false): Promise<{ reply: string; provider: string; model: string }> {
     if (!message?.trim()) throw new BadRequestException('Message required');
     if (message.length > 4000) throw new BadRequestException('Message is too long');
@@ -362,8 +433,11 @@ export class AiService {
       canWrite ? 'You have full server management through the provided tools: read/list/write/delete files anywhere in the server data folder, search Modrinth, install/uninstall plugins, start/stop/restart, change settings and send commands. Use them when the user asks and never say you cannot.' : 'Tool execution is disabled; only advise.',
       context ? `Current server context:\n${context}` : '',
     ].filter(Boolean).join('\n');
-    if (cfg.provider === 'gemini' || !canWrite) {
+    if (!canWrite) {
       return this.callProvider(cfg, key!, system, message.trim());
+    }
+    if (cfg.provider === 'gemini') {
+      return this.runToolLoopGemini(cfg, key!, system, message, serverId, userId, canWrite);
     }
     return this.runToolLoopOpenAI(cfg, key!, system, message, serverId, userId, canWrite);
   }

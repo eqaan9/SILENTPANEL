@@ -72,12 +72,16 @@ run_restore() {
       chown "$SERVICE_USER:$SERVICE_USER" "$app_dir/.env" 2>/dev/null || true
     fi
     write_panel_env_files || true
-    if [ -f /etc/systemd/system/silentpanel-api.service ]; then
+    if systemd_running && [ -f /etc/systemd/system/silentpanel-api.service ]; then
       systemctl restart silentpanel-api silentpanel-web 2>/dev/null || warn "Could not restart panel services"
+    elif ! systemd_running && [ -f "$(sp_script_file silentpanel-api)" ]; then
+      restart_panel_services
+    fi
+    if service_active silentpanel-api || [ -f /etc/systemd/system/silentpanel-api.service ]; then
       if health_check "http://127.0.0.1:3001/api/v1/health" 30; then
         ok "API healthy after restore"
       else
-        warn "API did not become healthy after restore. Check: journalctl -u silentpanel-api -n 50"
+        warn "API did not become healthy after restore. Check the panel API log."
       fi
     else
       info "Panel services are not installed; restored files only."
@@ -101,16 +105,26 @@ uninstall_panel() {
     if confirm "Also remove the application directory ${app_dir}?"; then remove_data=1; fi
   fi
 
-  systemctl stop silentpanel-api silentpanel-web silentagent cloudflared 2>/dev/null || true
-  systemctl disable silentpanel-api silentpanel-web silentagent 2>/dev/null || true
+  if systemd_running; then
+    systemctl stop silentpanel-api silentpanel-web silentagent cloudflared 2>/dev/null || true
+    systemctl disable silentpanel-api silentpanel-web silentagent 2>/dev/null || true
+  else
+    sp_stop silentpanel-api
+    sp_stop silentpanel-web
+    sp_stop silentagent
+    sp_stop cloudflared
+  fi
   rm -f /etc/systemd/system/silentpanel-api.service \
         /etc/systemd/system/silentpanel-web.service \
         /etc/systemd/system/silentagent.service
-  systemctl daemon-reload 2>/dev/null || true
+  if systemd_running; then systemctl daemon-reload 2>/dev/null || true; fi
+  rm -f "$(sp_script_file silentpanel-api)" "$(sp_script_file silentpanel-web)" "$(sp_script_file silentagent)" "$(sp_script_file cloudflared)" 2>/dev/null || true
 
   if [ -f /etc/nginx/sites-available/silentpanel ]; then
     rm -f /etc/nginx/sites-enabled/silentpanel /etc/nginx/sites-available/silentpanel
-    if nginx -t >/dev/null 2>&1; then systemctl reload nginx 2>/dev/null || true; fi
+    if nginx -t >/dev/null 2>&1; then
+      if systemd_running; then systemctl reload nginx 2>/dev/null || true; else nginx -s reload 2>/dev/null || true; fi
+    fi
   fi
   rm -f /usr/local/bin/silentpanel
   rm -f /etc/silentpanel/api.env /etc/silentpanel/web.env /etc/silentpanel/agent.env

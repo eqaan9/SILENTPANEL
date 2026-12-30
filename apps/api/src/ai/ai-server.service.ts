@@ -854,12 +854,69 @@ export class AiServerService {
     }
   }
 
-  private async streamGemini(cfg: ServerAiConfig, system: string, history: { role: string; content: string }[], userMessage: string, onText: (t: string) => void, signal?: AbortSignal): Promise<void> {
+  private geminiSchema(schema: any): any {
+    if (!schema || typeof schema !== 'object') return schema;
+    if (Array.isArray(schema)) return schema.map((s) => this.geminiSchema(s));
+    const out: any = {};
+    for (const [k, v] of Object.entries(schema)) {
+      if (k === 'additionalProperties' || k === '$schema' || k === 'default') continue;
+      if (k === 'type' && typeof v === 'string') out.type = v.toUpperCase();
+      else if (k === 'properties' && v && typeof v === 'object') {
+        out.properties = Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, this.geminiSchema(pv)]));
+      } else if (k === 'items') out.items = this.geminiSchema(v);
+      else if (k === 'anyOf' || k === 'oneOf') out[k] = this.geminiSchema(v);
+      else out[k] = v;
+    }
+    return out;
+  }
+
+  private geminiTools(tools: any[]): any[] {
+    return [{
+      functionDeclarations: tools.map((t) => ({
+        name: t.function.name,
+        description: t.function.description,
+        parameters: this.geminiSchema(t.function.parameters ?? { type: 'object', properties: {} }),
+      })),
+    }];
+  }
+
+  // Gemini function-calling step: returns the model parts (text and/or functionCall).
+  private async planGemini(cfg: ServerAiConfig, system: string, contents: any[], tools: any[], signal?: AbortSignal): Promise<any[]> {
     const base = (cfg.baseUrl || this.defaultBaseUrl('gemini')).replace(/\/$/, '');
+    const body: any = {
+      system_instruction: { parts: [{ text: system }] },
+      contents,
+      tools: this.geminiTools(tools),
+      toolConfig: { functionCallingConfig: { mode: 'AUTO' } },
+      ...(cfg.params.temperature !== undefined || cfg.params.maxTokens !== undefined ? {
+        generationConfig: {
+          ...(cfg.params.temperature !== undefined ? { temperature: cfg.params.temperature } : {}),
+          ...(cfg.params.maxTokens !== undefined ? { maxOutputTokens: cfg.params.maxTokens } : {}),
+        },
+      } : {}),
+    };
+    const res = await fetch(`${base}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+    });
+    const text = await res.text().catch(() => '');
+    if (!res.ok) throw this.providerError(res.status, text, cfg.apiKey);
+    let data: any;
+    try { data = JSON.parse(text); } catch { throw new Error(`Gemini returned invalid JSON: ${this.redact(text, cfg.apiKey)}`); }
+    if (data?.error) throw new Error(`AI provider error: ${this.redact(data.error.message ?? String(data.error), cfg.apiKey)}`);
+    const parts = data?.candidates?.[0]?.content?.parts;
+    return Array.isArray(parts) ? parts : [];
+  }
+
+  private async streamGemini(cfg: ServerAiConfig, system: string, history: { role: string; content: string }[], userMessage: string, onText: (t: string) => void, signal?: AbortSignal): Promise<void> {
     const contents = [
       ...history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
       { role: 'user', parts: [{ text: userMessage }] },
     ];
+    await this.streamGeminiContents(cfg, system, contents, onText, signal);
+  }
+
+  private async streamGeminiContents(cfg: ServerAiConfig, system: string, contents: any[], onText: (t: string) => void, signal?: AbortSignal): Promise<void> {
+    const base = (cfg.baseUrl || this.defaultBaseUrl('gemini')).replace(/\/$/, '');
     const body: any = {
       system_instruction: { parts: [{ text: system }] },
       contents,
@@ -978,7 +1035,53 @@ export class AiServerService {
       };
 
       try {
-        if (cfg.safetyMode === 'tools' && cfg.provider !== 'gemini') {
+        if (cfg.safetyMode === 'tools' && cfg.provider === 'gemini') {
+          const contents: any[] = [
+            ...history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+            { role: 'user', parts: [{ text: message }] },
+          ];
+          const tools = this.toolDefs();
+          for (let step = 0; step < 12; step += 1) {
+            const parts = await this.planGemini(cfg, system, contents, tools, signal);
+            const calls = parts.filter((p: any) => p?.functionCall);
+            if (!calls.length) break;
+            const modelParts = parts.filter((p: any) => p?.functionCall || (typeof p?.text === 'string' && p.text));
+            contents.push({ role: 'model', parts: modelParts });
+            const responses: any[] = [];
+            for (const part of calls) {
+              const name = String(part.functionCall?.name ?? '');
+              let args: any = part.functionCall?.args ?? {};
+              if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+              send({ type: 'tool_started', tool: name, args });
+              let response: any;
+              if (READ_TOOLS.has(name)) {
+                try {
+                  response = await this.readTool(name, args, server);
+                  send({ type: 'tool_result', tool: name, ok: true });
+                } catch (e: any) {
+                  response = { error: e?.message ?? String(e) };
+                  send({ type: 'tool_result', tool: name, ok: false, error: String(e?.message ?? e) });
+                }
+              } else if (MUTATING_TOOLS.has(name)) {
+                try {
+                  const proposal = await this.propose(name, args, server);
+                  const action = await this.createProposal(serverId, userId, conversationId, name, proposal.args, proposal.summary);
+                  actionIds.push(action.id);
+                  send({ type: 'action', action: this.shapeAction(action) });
+                  response = { status: 'pending_approval', actionId: action.id, summary: proposal.summary, note: 'The owner must approve this action in the panel before it runs.' };
+                } catch (e: any) {
+                  response = { error: e?.message ?? String(e) };
+                  send({ type: 'tool_result', tool: name, ok: false, error: String(e?.message ?? e) });
+                }
+              } else {
+                response = { error: `Unknown tool ${name}` };
+              }
+              responses.push({ functionResponse: { name, response: response && typeof response === 'object' ? response : { result: response } } });
+            }
+            contents.push({ role: 'user', parts: responses });
+          }
+          await this.streamGeminiContents(cfg, system, contents, emitText, signal);
+        } else if (cfg.safetyMode === 'tools') {
           const messages: any[] = [{ role: 'system', content: system }, ...history, { role: 'user', content: message }];
           const tools = this.toolDefs();
           const proposedByCall = new Map<string, string>();

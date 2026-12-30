@@ -152,11 +152,18 @@ if [ "$#" -gt 0 ]; then
     restore) rc=0; run_restore || rc=$?; exit "$rc" ;;
     uninstall) rc=0; uninstall_panel || rc=$?; exit "$rc" ;;
     restart)
-      systemctl restart silentpanel-api silentpanel-web || die "Could not restart services"
+      if systemd_running; then
+        systemctl restart silentpanel-api silentpanel-web || die "Could not restart services"
+      fi
       start_panel_services || die "Services failed health checks after restart"
       ;;
     stop)
-      systemctl stop silentpanel-web silentpanel-api || die "Could not stop services"
+      if systemd_running; then
+        systemctl stop silentpanel-web silentpanel-api || die "Could not stop services"
+      else
+        sp_stop silentpanel-web
+        sp_stop silentpanel-api
+      fi
       ok "Services stopped"
       ;;
     start)
